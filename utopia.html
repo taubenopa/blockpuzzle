@@ -15291,7 +15291,7 @@ function fleshColors(ci) {
   if (fleshColorCache.has(ci)) return fleshColorCache.get(ci);
   const base = new THREE.Color(PALETTE[ci]), bh = {}; base.getHSL(bh);
   const raw = base.clone().lerp(new THREE.Color('#d4243f'), 0.32), hsl = {}; raw.getHSL(hsl);
-  const out = { base, deep: new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 1.05 + 0.12), Math.max(0.13, hsl.l * 0.42)), mid: new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s + 0.12), Math.min(0.6, hsl.l * 0.8)), light: new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 0.9 + 0.12), Math.min(0.78, hsl.l * 1.0 + 0.08)), juice: BLUT.red ? new THREE.Color().setHSL(0.995 - (ci % 3) * 0.006, 0.9, 0.27 + (ci % 4) * 0.018) : new THREE.Color().setHSL(bh.h, Math.min(1, bh.s * 1.05 + 0.05), Math.max(0.3, Math.min(0.6, bh.l * 0.8))) };
+  const out = { base, deep: new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 1.05 + 0.12), Math.max(0.13, hsl.l * 0.42)), mid: new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s + 0.12), Math.min(0.6, hsl.l * 0.8)), light: new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 0.9 + 0.12), Math.min(0.78, hsl.l * 1.0 + 0.08)), juice: BLUT.red ? new THREE.Color().setHSL(0.997 - (ci % 3) * 0.004, 0.86, 0.185 + (ci % 4) * 0.012) : new THREE.Color().setHSL(bh.h, Math.min(1, bh.s * 1.05 + 0.05), Math.max(0.3, Math.min(0.6, bh.l * 0.8))) };
   fleshColorCache.set(ci, out); return out;
 }
 // under the painted shell a block is built like meat: painted shell, skin with pores, a thick band of fat in lobes,
@@ -24650,7 +24650,7 @@ function frame(now) {
   goreRender();
 }
 /* ===== EXTRA GORE: Bildschirmblut, Blitz, Wackeln, Zeitlupe, Brocken, Nachbarn bespritzen, Blutspuren, Fliegen, Mülleimer sickert ===== */
-const GFX = { shake: 0, flash: 0, slowT: 0, slowDur: 1, splats: [], flies: [], trail: null, oozeAcc: 0, cv: null, ctx: null, dirty: false, off: new THREE.Vector3(), err: 0 };
+const GFX = { shake: 0, flash: 0, white: 0, pulseT: 0, slowT: 0, slowDur: 1, splats: [], flies: [], trail: null, oozeAcc: 0, cv: null, ctx: null, dirty: false, off: new THREE.Vector3(), err: 0 };
 const GORE_CHUNK_GEO = new THREE.DodecahedronGeometry(1, 0);
 const goreChunkMats = new Map();
 function goreCanvas() {
@@ -24659,57 +24659,63 @@ function goreCanvas() {
   cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2';
   stageEl.appendChild(cv); GFX.cv = cv; GFX.ctx = cv.getContext('2d'); return cv;
 }
-// blood thrown onto the "lens": a lumpy splat, droplets around it, and runs that creep down
+// blood thrown onto the "lens": built once as a path (an uneven pool with a directional spatter), then it runs down slowly
+const GORE_SPLAT_COLS = ['rgb(84,1,7)', 'rgb(104,4,12)', 'rgb(70,0,5)', 'rgb(118,8,16)'];
 function goreSplatScreen(n, power) {
   goreCanvas();
   const W = GFX.cv.clientWidth || 400, H = GFX.cv.clientHeight || 700, s0 = clamp(W / 430, 0.7, 1.6);
   for (let i = 0; i < n; i++) {
-    const r = rand(20, 52) * power * s0;
-    const sp = { x: rand(0.06, 0.94) * W, y: rand(0.04, 0.72) * H, r, t: -i * rand(0.02, 0.07), life: rand(3.6, 5.6), seed: (Math.random() * 1e9) | 0, drips: [], col: Math.random() < 0.5 ? 'rgb(118,4,10)' : 'rgb(146,8,16)' };
-    const nd = 1 + ((Math.random() * 3) | 0);
-    for (let j = 0; j < nd; j++) sp.drips.push({ dx: rand(-0.65, 0.65) * r, w: rand(0.13, 0.27) * r, sp: rand(16, 50) * s0, len: 0, max: rand(1.5, 6.5) * r });
+    const r = rand(16, 46) * power * s0, rr = rngFrom((Math.random() * 1e9) | 0), path = new Path2D(), ang = rand(0, TAU);
+    const blob = (cx, cy, R, k) => { const pts = []; for (let j = 0; j < k; j++) { const an = j / k * TAU, rad = R * (0.62 + 0.55 * rr()); pts.push([cx + Math.cos(an) * rad, cy + Math.sin(an) * rad]); }
+      for (let j = 0; j <= k; j++) { const a = pts[j % k], b = pts[(j + 1) % k], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2; j ? path.quadraticCurveTo(a[0], a[1], mx, my) : path.moveTo(mx, my); } path.closePath(); };
+    blob(0, 0, r, 16);
+    for (let j = 0, m = 2 + ((rr() * 4) | 0); j < m; j++) { const a = ang + rand(-0.9, 0.9), d = r * rand(0.35, 0.8); blob(Math.cos(a) * d, Math.sin(a) * d, r * rand(0.3, 0.6), 10); }
+    for (let j = 0, m = 10 + ((rr() * 18) | 0); j < m; j++) { // spatter: thrown one way, smaller and longer the further it went
+      const a = ang + rand(-0.55, 0.55), d = r * (1.1 + Math.pow(rr(), 1.6) * 2.8), sz = r * (0.16 - 0.035 * (d / r)) * rand(0.5, 1.2);
+      if (sz < 0.6) continue; const x = Math.cos(a) * d, y = Math.sin(a) * d;
+      path.moveTo(x + sz * 1.8 * Math.cos(a), y + sz * 1.8 * Math.sin(a)); path.ellipse(x, y, sz * 1.8, sz, a, 0, TAU);
+    }
+    const sp = { x: rand(0.06, 0.94) * W, y: rand(0.03, 0.7) * H, r, t: -i * rand(0.02, 0.08), life: rand(6.5, 9.5), path, drips: [], col: GORE_SPLAT_COLS[(Math.random() * GORE_SPLAT_COLS.length) | 0] };
+    for (let j = 0, nd = 1 + ((Math.random() * 3) | 0); j < nd; j++) sp.drips.push({ dx: rand(-0.55, 0.55) * r, w: rand(0.07, 0.16) * r, sp: rand(6, 26) * s0, len: 0, max: rand(3, 10) * r, wob: rand(0, TAU) });
     GFX.splats.push(sp);
   }
-  while (GFX.splats.length > 16) GFX.splats.shift();
-}
-function goreBlob(c, x, y, r, rr, k) {
-  const pts = [];
-  for (let j = 0; j < k; j++) { const an = j / k * TAU, rad = r * (0.74 + 0.42 * rr()); pts.push([x + Math.cos(an) * rad, y + Math.sin(an) * rad]); }
-  c.beginPath();
-  for (let j = 0; j <= k; j++) { const a = pts[j % k], b = pts[(j + 1) % k], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2; j ? c.quadraticCurveTo(a[0], a[1], mx, my) : c.moveTo(mx, my); }
-  c.closePath(); c.fill();
+  while (GFX.splats.length > 18) GFX.splats.shift();
 }
 function goreDrawScreen(rdt) {
   if (!GFX.cv) return;
-  if (!GFX.splats.length && GFX.flash <= 0.01) { if (GFX.dirty) { GFX.ctx.setTransform(1, 0, 0, 1, 0, 0); GFX.ctx.clearRect(0, 0, GFX.cv.width, GFX.cv.height); GFX.dirty = false; } return; }
+  GFX.pulseT = Math.max(0, (GFX.pulseT || 0) - rdt);
+  if (!GFX.splats.length && GFX.flash <= 0.01 && GFX.pulseT <= 0 && !(GFX.white > 0.01)) { if (GFX.dirty) { GFX.ctx.setTransform(1, 0, 0, 1, 0, 0); GFX.ctx.clearRect(0, 0, GFX.cv.width, GFX.cv.height); GFX.dirty = false; } return; }
   const cv = GFX.cv, dpr = Math.min(2, window.devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
-  const c = GFX.ctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); GFX.dirty = true;
-  if (GFX.flash > 0.01) {
-    const g = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.2, W / 2, H / 2, Math.max(W, H) * 0.75);
-    g.addColorStop(0, 'rgba(170,0,0,0)'); g.addColorStop(1, `rgba(120,0,6,${0.8 * GFX.flash})`);
-    c.globalAlpha = 1; c.fillStyle = g; c.fillRect(0, 0, W, H);
-    c.fillStyle = `rgba(210,0,0,${0.2 * GFX.flash})`; c.fillRect(0, 0, W, H);
-    GFX.flash *= Math.exp(-rdt * 3.5);
+  const c = GFX.ctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); GFX.dirty = true; c.globalAlpha = 1;
+  // the edges go dark when it hits, and after a kill they keep closing in with a slow heartbeat
+  const beat = GFX.pulseT > 0 ? Math.pow(Math.max(0, Math.sin((6 - GFX.pulseT) * Math.PI * 1.15)), 12) * Math.min(1, GFX.pulseT / 2) : 0;
+  const v = Math.min(1, GFX.flash + beat * 0.5);
+  if (v > 0.01) {
+    const g = c.createRadialGradient(W / 2, H * 0.48, Math.min(W, H) * 0.18, W / 2, H * 0.48, Math.max(W, H) * 0.72);
+    g.addColorStop(0, 'rgba(40,0,0,0)'); g.addColorStop(0.55, `rgba(40,0,3,${0.35 * v})`); g.addColorStop(1, `rgba(12,0,1,${0.92 * v})`);
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    GFX.flash *= Math.exp(-rdt * 2.6);
   }
+  if (GFX.white > 0.01) { c.fillStyle = `rgba(255,236,210,${GFX.white})`; c.fillRect(0, 0, W, H); GFX.white *= Math.exp(-rdt * 7); }
   for (let i = GFX.splats.length - 1; i >= 0; i--) {
     const s = GFX.splats[i]; s.t += rdt;
     if (s.t > s.life) { GFX.splats.splice(i, 1); continue; }
     if (s.t < 0) continue;
-    const a = 1 - smooth(clamp((s.t - (s.life - 1.6)) / 1.6)), grow = 0.55 + 0.45 * easeOut(clamp(s.t / 0.09)), r = s.r * grow, rr = rngFrom(s.seed);
-    c.globalAlpha = 0.9 * a; c.fillStyle = s.col;
-    goreBlob(c, s.x, s.y, r, rr, 13);
-    const nsat = 6 + ((rr() * 8) | 0);
-    for (let j = 0; j < nsat; j++) { const an = rr() * TAU, d = r * (1.05 + rr() * 1.5) * grow, sr = r * (0.05 + rr() * 0.17); c.beginPath(); c.arc(s.x + Math.cos(an) * d, s.y + Math.sin(an) * d, sr, 0, TAU); c.fill(); }
-    const nsp = 4 + ((rr() * 5) | 0);
-    for (let j = 0; j < nsp; j++) { const an = rr() * TAU, d = r * (1.2 + rr() * 0.9) * grow; c.beginPath(); c.ellipse(s.x + Math.cos(an) * d * 0.7, s.y + Math.sin(an) * d * 0.7, d * 0.42, r * 0.06 + 1, an, 0, TAU); c.fill(); }
-    for (const d of s.drips) {
-      d.len = Math.min(d.max, d.len + d.sp * rdt * (1 - 0.7 * d.len / d.max));
-      const x = s.x + d.dx, y0 = s.y + r * 0.3;
-      c.fillRect(x - d.w / 2, y0, d.w, d.len); c.beginPath(); c.arc(x, y0 + d.len, d.w * 0.75, 0, TAU); c.fill();
+    const a = 1 - smooth(clamp((s.t - (s.life - 2.2)) / 2.2)), grow = 0.7 + 0.3 * easeOut(clamp(s.t / 0.06));
+    c.save(); c.translate(s.x, s.y); c.scale(grow, grow);
+    c.globalAlpha = 0.93 * a; c.fillStyle = s.col; c.fill(s.path);
+    c.globalAlpha = 0.5 * a; c.strokeStyle = 'rgba(30,0,2,1)'; c.lineWidth = 1.2; c.stroke(s.path);
+    c.globalAlpha = 0.93 * a;
+    for (const d of s.drips) { // runs, slowing as they go, with a bead at the end
+      d.len = Math.min(d.max, d.len + d.sp * rdt * Math.max(0.05, 1 - d.len / d.max));
+      const x = d.dx + Math.sin(d.len * 0.05 + d.wob) * 2, y0 = s.r * 0.25;
+      c.beginPath(); c.moveTo(d.dx - d.w / 2, y0); c.lineTo(x - d.w * 0.4, y0 + d.len); c.lineTo(x + d.w * 0.4, y0 + d.len); c.lineTo(d.dx + d.w / 2, y0); c.fill();
+      c.beginPath(); c.arc(x, y0 + d.len, d.w * 0.7, 0, TAU); c.fill();
     }
-    c.globalAlpha = 0.28 * a; c.fillStyle = '#ffd9d9';
-    c.beginPath(); c.ellipse(s.x - r * 0.3, s.y - r * 0.35, r * 0.22, r * 0.11, -0.6, 0, TAU); c.fill();
+    c.globalAlpha = 0.22 * a; c.fillStyle = '#ffdede'; // the wet shine on top
+    c.beginPath(); c.ellipse(-s.r * 0.28, -s.r * 0.3, s.r * 0.2, s.r * 0.07, -0.5, 0, TAU); c.fill();
+    c.restore();
   }
   c.globalAlpha = 1;
 }
@@ -24734,14 +24740,15 @@ function goreChunkMat(ci) {
   }
   return goreChunkMats.get(ci);
 }
-function goreChunks(pos, ci, sc, n) {
+function goreChunks(pos, ci, sc, n, size = 1, dir = null) {
   const mats = goreChunkMat(ci), k = Math.min(1.3, sc);
   for (let i = 0; i < n; i++) {
     const bone = i % 4 === 3, s = new THREE.Mesh(bone ? SHARD_GEO : GORE_CHUNK_GEO, bone ? GORE.bone : mats[i % 3]);
-    if (bone) s.scale.set(rand(0.04, 0.07) * sc, rand(0.012, 0.02) * sc, rand(0.012, 0.02) * sc);
-    else { const b = rand(0.028, 0.06) * sc; s.scale.set(b * rand(0.8, 1.3), b * rand(0.6, 1), b * rand(0.8, 1.3)); }
+    if (bone) s.scale.set(rand(0.04, 0.07) * sc * size, rand(0.012, 0.02) * sc * size, rand(0.012, 0.02) * sc * size);
+    else { const b = rand(0.028, 0.06) * sc * size; s.scale.set(b * rand(0.8, 1.3), b * rand(0.6, 1), b * rand(0.8, 1.3)); }
     s.position.copy(pos).add(V3(rand(-0.08, 0.08), rand(0, 0.06), rand(-0.08, 0.08))); s.rotation.set(rand(0, TAU), rand(0, TAU), rand(0, TAU)); scene.add(s);
-    SHARDS.push({ s, v: V3(rand(-2.4, 2.4), rand(2, 4.4), rand(-1.6, 2.2)).multiplyScalar(k), spin: V3(rand(-16, 16), rand(-16, 16), rand(-16, 16)), t: -8, rest: false });
+    const v = dir ? dir.clone().multiplyScalar(rand(2, 4.2)).add(V3(rand(-0.8, 0.8), rand(0.2, 1.4), rand(-0.8, 0.8))) : V3(rand(-2.4, 2.4), rand(2, 4.4), rand(-1.6, 2.2));
+    SHARDS.push({ s, v: v.multiplyScalar(k), spin: V3(rand(-16, 16), rand(-16, 16), rand(-16, 16)), t: -8, rest: false });
   }
 }
 function goreSprayOthers(F, pos, k, ci) {
@@ -24830,12 +24837,13 @@ function goreHit(F, gentle) {
     const ci = F.color ?? F.p.color, sc = Math.max(0.8, (G.cut && G.cut.sc) || 1), run = F.runs && F.runs[0];
     const fp = (F.parts && F.parts[0]) || F.p, big = gentle ? 0.65 : 1;
     const pos = run && F.seamW ? F.seamW(lerp(run.u0, run.u1, 0.5)) : fp.m.root.getWorldPosition(V3());
-    if (BLUT.screen) { goreSplatScreen(gentle ? 2 : 3 + ((Math.random() * 3) | 0), big); GFX.flash = Math.max(GFX.flash, 0.9 * big); GFX.shake = Math.max(GFX.shake, 1.25 * big); }
+    const W = WPN[F.style];
+    if (BLUT.screen) { const ns = W ? (W.endSplats ?? 0) : gentle ? 2 : 3 + ((Math.random() * 3) | 0); if (ns) goreSplatScreen(ns, big); GFX.flash = Math.max(GFX.flash, 0.75 * big); GFX.shake = Math.max(GFX.shake, 1.1 * big); GFX.pulseT = 6; }
     if (BLUT.slowmo && !gentle && !G.rescue) { GFX.slowDur = GFX.slowT = 1.3; SND.heartbeat && SND.heartbeat(1.5); }
-    if (BLUT.chunks) goreChunks(pos, ci, sc, gentle ? 6 : 12);
+    if (BLUT.chunks) goreChunks(pos, ci, sc, W ? 5 : gentle ? 6 : 12);
     if (BLUT.splashOthers) goreSprayOthers(F, pos, big, ci);
     if (BLUT.organs && !G.rescue) { goreHeart(pos, ci, sc); if (!gentle || Math.random() < 0.5) goreEye(pos, ci, sc); }
-    juiceBurst(pos.clone().add(V3(0, 0.05, 0)), ci, gentle ? 6 : 12, 1.6, 0.1 * sc);
+    juiceBurst(pos.clone().add(V3(0, 0.05, 0)), ci, W ? 5 : gentle ? 6 : 12, W ? 1.1 : 1.6, 0.1 * sc);
     SND.goreGush && SND.goreGush(big);
     if (fp.m) SND.splat && SND.splat(fp, 1.1 * big);
     setTimeout(() => { try { SND.crunch && SND.crunch(0.8 * big); SND.wetSquelch && SND.wetSquelch(1.2 * big); } catch (e) { } }, 110);
@@ -24901,72 +24909,117 @@ function goreBinOoze(dt) {
     juiceDrop(V3(c.x + Math.cos(a) * R, c.y + 0.07, c.z + Math.sin(a) * R), ci, V3(Math.cos(a) * rand(0.3, 0.8), -0.3, Math.sin(a) * rand(0.3, 0.8)), rand(0.06, 0.1));
   }
 }
-/* ===== WAFFEN: Säge, Stichsäge, Kettensäge, Axt, Pistole, Schrotflinte, Dynamit ===== */
+/* ===== WAFFEN: eigene Modelle, eigene Abläufe ===== */
 const WM = (() => {
   const m = (c, o = {}) => { const x = new THREE.MeshStandardMaterial({ color: c, roughness: o.r ?? 0.5, metalness: o.m ?? 0, envMap: ENV, envMapIntensity: o.e ?? 0.6 }); ENV_USERS.push(x); return x; };
-  return { steel: m(0xd5dbe2, { r: 0.22, m: 0.9, e: 1.1 }), dark: m(0x26272b, { r: 0.4, m: 0.4 }), wood: m(0x8b5a2b, { r: 0.7 }), orange: m(0xff6a13, { r: 0.35 }),
-    yellow: m(0xf5c518, { r: 0.35 }), red: m(0xc8161d, { r: 0.45 }), brass: m(0xd9a93a, { r: 0.3, m: 0.9 }), black: m(0x111111, { r: 0.6 }), tape: m(0x2b2b2b, { r: 0.85 }) };
+  return {
+    steel: m(0xd9dee4, { r: 0.18, m: 0.92, e: 1.2 }), gunmetal: m(0x3a3d42, { r: 0.32, m: 0.75, e: 0.9 }), chain: m(0x6d7177, { r: 0.3, m: 0.85, e: 0.9 }),
+    wood: m(0x8a5326, { r: 0.62 }), woodDark: m(0x5a3216, { r: 0.55 }), polymer: m(0x1d1e21, { r: 0.7 }), rubber: m(0x141416, { r: 0.85 }),
+    orange: m(0xe8590c, { r: 0.38 }), engine: m(0x9aa0a6, { r: 0.35, m: 0.6 }), yellow: m(0xe0a800, { r: 0.4 }), red: m(0xb3121a, { r: 0.5 }),
+    brass: m(0xd4a23a, { r: 0.28, m: 0.95, e: 1 }), black: m(0x0e0e0f, { r: 0.6 }), tape: m(0x26262a, { r: 0.9 }), shell: m(0xa3121a, { r: 0.45 }),
+  };
 })();
 const wBox = (w, h, d, mat) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-const wCyl = (r, h, mat, seg = 12) => new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), mat);
+const wCyl = (r, h, mat, seg = 14) => new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), mat);
 const WPN_CASING = new THREE.CylinderGeometry(0.02, 0.02, 0.065, 8);
+const WPN_SHELL = new THREE.CylinderGeometry(0.034, 0.034, 0.12, 10);
+function wRRect(w, h, r, x = -w / 2, y = -h / 2) { const s = new THREE.Shape(); s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h); s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s; }
+function wExtrude(shape, depth, mat, bevel = 0.006) { // shape in x-y, thickness along z, centred
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 10 });
+  g.translate(0, 0, -depth / 2); g.computeVertexNormals(); return new THREE.Mesh(g, mat);
+}
+function wExtrudeZ(shape, depth, mat, bevel = 0.006) { // shape drawn with x as the length (+z), thickness along x
+  const m = wExtrude(shape, depth, mat, bevel); m.geometry.rotateY(-Math.PI / 2); return m;
+}
+function wLathe(profile, mat, seg = 16) { return new THREE.Mesh(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), seg), mat); }
 
+// handsaw: tapered blade with real teeth, closed wooden grip with a hand hole, brass screws
 function mkSaw() {
-  const g = new THREE.Group(), L = 1.5, h0 = 0.34, h1 = 0.17, n = 26, sh = new THREE.Shape();
+  const g = new THREE.Group(), L = 1.45, h0 = 0.3, h1 = 0.12, n = 34, sh = new THREE.Shape();
   sh.moveTo(0, 0);
-  for (let i = 0; i < n; i++) { sh.lineTo((i + 0.5) / n * L, -0.045); sh.lineTo((i + 1) / n * L, 0); }
-  sh.lineTo(L, h1); sh.lineTo(0, h0); sh.lineTo(0, 0);
-  const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.014, bevelEnabled: false }); geo.translate(-L * 0.5, 0, -0.007);
-  g.add(new THREE.Mesh(geo, WM.steel));
-  const handle = wBox(0.3, 0.36, 0.07, WM.wood); handle.position.set(-L * 0.5 - 0.12, h0 * 0.5 + 0.03, 0); g.add(handle);
-  const hole = wBox(0.15, 0.14, 0.08, WM.dark); hole.position.set(-L * 0.5 - 0.1, h0 * 0.5 + 0.06, 0); g.add(hole);
+  for (let i = 0; i < n; i++) { sh.lineTo((i + 0.7) / n * L, -0.038); sh.lineTo((i + 1) / n * L, 0); }
+  sh.lineTo(L, h1 - 0.02); sh.quadraticCurveTo(L, h1, L - 0.02, h1); sh.lineTo(0, h0); sh.lineTo(0, 0);
+  const blade = wExtrude(sh, 0.009, WM.steel, 0); blade.geometry.translate(-L * 0.5, 0, 0); g.add(blade);
+  const grip = new THREE.Shape(); grip.moveTo(0, 0.02); grip.lineTo(0.12, 0); grip.lineTo(0.12, 0.38); grip.quadraticCurveTo(0.02, 0.44, -0.18, 0.4); grip.quadraticCurveTo(-0.32, 0.34, -0.3, 0.14); grip.quadraticCurveTo(-0.28, -0.02, -0.1, -0.03); grip.lineTo(0, 0.02);
+  const hole = new THREE.Path(); hole.moveTo(-0.04, 0.1); hole.lineTo(0.03, 0.1); hole.lineTo(0.03, 0.28); hole.quadraticCurveTo(-0.08, 0.33, -0.17, 0.28); hole.quadraticCurveTo(-0.2, 0.15, -0.04, 0.1); grip.holes.push(hole);
+  const handle = wExtrude(grip, 0.06, WM.wood, 0.014); handle.position.set(-L * 0.5 + 0.06, -0.02, 0); g.add(handle);
+  for (const [x, y] of [[-L * 0.5 + 0.12, 0.06], [-L * 0.5 + 0.12, 0.24]]) { const sc = wCyl(0.018, 0.1, WM.brass, 10); sc.rotation.x = Math.PI / 2; sc.position.set(x, y, 0); g.add(sc); }
   return g;
 }
+// jigsaw: shaped housing, D-handle, steel shoe, toothed blade that strokes up and down
 function mkJigsaw() {
   const g = new THREE.Group();
-  const body = wBox(0.55, 0.2, 0.17, WM.yellow); body.position.y = 0.16; g.add(body);
-  const nose = wBox(0.12, 0.17, 0.15, WM.dark); nose.position.set(0.3, 0.15, 0); g.add(nose);
-  const shoe = wBox(0.6, 0.025, 0.22, WM.steel); shoe.position.y = 0.04; g.add(shoe);
-  const grip = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.04, 8, 16, Math.PI), WM.dark); grip.position.set(-0.05, 0.26, 0); g.add(grip);
-  const blade = wBox(0.06, 0.44, 0.012, WM.steel); blade.position.set(0.24, -0.15, 0); g.add(blade); g.userData.blade = blade;
+  const hs = new THREE.Shape(); hs.moveTo(-0.32, 0.06); hs.lineTo(0.3, 0.06); hs.quadraticCurveTo(0.36, 0.06, 0.36, 0.13); hs.lineTo(0.34, 0.24); hs.quadraticCurveTo(0.3, 0.3, 0.2, 0.3); hs.lineTo(-0.26, 0.3); hs.quadraticCurveTo(-0.34, 0.28, -0.34, 0.2); hs.lineTo(-0.32, 0.06);
+  const body = wExtrude(hs, 0.15, WM.yellow, 0.02); g.add(body);
+  const lower = wExtrude(wRRect(0.66, 0.07, 0.02, -0.33, 0.035), 0.17, WM.polymer, 0.01); g.add(lower);
+  const vents = wBox(0.2, 0.012, 0.16, WM.black); vents.position.set(-0.18, 0.22, 0); g.add(vents);
+  const dh = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 10, 20, Math.PI), WM.rubber); dh.position.set(-0.04, 0.3, 0); g.add(dh);
+  const trig = wBox(0.05, 0.03, 0.04, WM.red); trig.position.set(0.04, 0.42, 0); g.add(trig);
+  const shoe = wExtrude(wRRect(0.64, 0.02, 0.008, -0.32, 0), 0.22, WM.steel, 0.004); g.add(shoe);
+  const bs = new THREE.Shape(); bs.moveTo(0, 0); for (let i = 0; i < 9; i++) { bs.lineTo(0.03, -i * 0.045 - 0.022); bs.lineTo(0, -(i + 1) * 0.045); } bs.lineTo(-0.025, -0.41); bs.lineTo(-0.025, 0); bs.lineTo(0, 0);
+  const blade = wExtrude(bs, 0.008, WM.steel, 0); blade.position.set(0.26, 0.02, 0); g.add(blade); g.userData.blade = blade;
   return g;
 }
+// chainsaw: engine housing, wrap handle, hand guard, rounded bar with running chain teeth
 function mkChainsaw() {
   const g = new THREE.Group();
-  const body = wBox(0.5, 0.32, 0.26, WM.orange); body.position.set(-0.45, 0.1, 0); g.add(body);
-  const motor = wCyl(0.11, 0.28, WM.dark); motor.rotation.x = Math.PI / 2; motor.position.set(-0.47, 0.05, 0); g.add(motor);
-  const top = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 8, 16, Math.PI), WM.dark); top.position.set(-0.5, 0.26, 0); top.rotation.y = Math.PI / 2; g.add(top);
-  const rear = wBox(0.32, 0.07, 0.07, WM.dark); rear.position.set(-0.86, 0.12, 0); g.add(rear);
-  const bar = wBox(0.95, 0.13, 0.026, WM.steel); bar.position.set(0.25, 0.05, 0); g.add(bar);
-  const chain = wBox(0.99, 0.17, 0.018, WM.dark); chain.position.set(0.25, 0.05, 0); g.add(chain);
-  const tip = wCyl(0.085, 0.02, WM.dark); tip.rotation.x = Math.PI / 2; tip.position.set(0.74, 0.05, 0); g.add(tip);
+  const es = new THREE.Shape(); es.moveTo(-0.72, -0.05); es.lineTo(-0.2, -0.05); es.quadraticCurveTo(-0.14, -0.05, -0.14, 0.02); es.lineTo(-0.16, 0.24); es.quadraticCurveTo(-0.2, 0.3, -0.3, 0.3); es.lineTo(-0.62, 0.3); es.quadraticCurveTo(-0.74, 0.28, -0.74, 0.16); es.lineTo(-0.72, -0.05);
+  g.add(wExtrude(es, 0.26, WM.orange, 0.025));
+  const cover = wExtrude(wRRect(0.3, 0.16, 0.04, -0.62, 0.0), 0.28, WM.engine, 0.01); g.add(cover);
+  const rear = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.03, 10, 18, Math.PI * 1.3), WM.rubber); rear.position.set(-0.86, 0.12, 0); rear.rotation.z = Math.PI * 0.85; g.add(rear);
+  const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.03, 10, 20, Math.PI), WM.rubber); wrap.position.set(-0.36, 0.26, 0); wrap.rotation.y = Math.PI / 2; g.add(wrap);
+  const guard = wExtrude(wRRect(0.03, 0.26, 0.012, -0.015, 0.02), 0.24, WM.polymer, 0.006); guard.position.set(-0.12, 0.08, 0); guard.rotation.z = -0.25; g.add(guard);
+  const bar = wExtrude(wRRect(1.0, 0.12, 0.06, -0.2, -0.04), 0.022, WM.steel, 0.004); g.add(bar);
+  const chain = new THREE.Group(); g.add(chain); g.userData.chain = chain;
+  const tooth = new THREE.BoxGeometry(0.03, 0.028, 0.032);
+  for (let i = 0; i < 18; i++) { const x = -0.18 + i * 0.054; for (const y of [0.088, -0.068]) { const t = new THREE.Mesh(tooth, WM.chain); t.position.set(x, y, 0); chain.add(t); } }
+  const nose = wCyl(0.065, 0.024, WM.chain, 16); nose.rotation.x = Math.PI / 2; nose.position.set(0.74, 0.02, 0); g.add(nose);
   return g;
 }
+// axe: flared bit drawn as a real silhouette, bright ground edge, tapered hickory handle
 function mkAxe() {
   const g = new THREE.Group(), pivot = new THREE.Group(), axe = new THREE.Group();
   pivot.position.y = 1.3; g.add(pivot); axe.position.y = -1.3; pivot.add(axe);
-  const head = wBox(0.36, 0.26, 0.08, WM.dark); head.position.y = 0.16; axe.add(head);
-  const edge = wBox(0.4, 0.08, 0.035, WM.steel); edge.position.y = 0.03; axe.add(edge);
-  const handle = wCyl(0.04, 1.3, WM.wood); handle.position.y = 0.85; axe.add(handle);
+  const hs = new THREE.Shape(); hs.moveTo(-0.24, 0); hs.quadraticCurveTo(0, -0.03, 0.24, 0); hs.quadraticCurveTo(0.14, 0.12, 0.09, 0.26); hs.lineTo(0.09, 0.4); hs.lineTo(-0.09, 0.4); hs.lineTo(-0.09, 0.26); hs.quadraticCurveTo(-0.14, 0.12, -0.24, 0);
+  const head = wExtrude(hs, 0.075, WM.gunmetal, 0.012); axe.add(head);
+  const es = new THREE.Shape(); es.moveTo(-0.245, 0); es.quadraticCurveTo(0, -0.032, 0.245, 0); es.lineTo(0.2, 0.06); es.quadraticCurveTo(0, 0.035, -0.2, 0.06); es.lineTo(-0.245, 0);
+  const edge = wExtrude(es, 0.08, WM.steel, 0.004); edge.position.y = -0.002; axe.add(edge);
+  const handle = wLathe([[0.0, 0.3], [0.046, 0.3], [0.04, 0.5], [0.034, 0.9], [0.04, 1.35], [0.05, 1.5], [0.052, 1.56], [0.0, 1.57]], WM.wood); axe.add(handle);
+  const wedge = wBox(0.02, 0.012, 0.05, WM.woodDark); wedge.position.y = 0.405; axe.add(wedge);
   g.userData.pivot = pivot; return g;
 }
+// pistol: slide with serrations and sights that cycles, polymer frame, angled grip, trigger guard
 function mkGun() {
-  const g = new THREE.Group();
-  const slide = wBox(0.09, 0.09, 0.42, WM.dark); slide.position.set(0, 0, 0.17); g.add(slide);
-  const barrel = wCyl(0.025, 0.08, WM.steel); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0, 0.41); g.add(barrel);
-  const grip = wBox(0.08, 0.25, 0.1, WM.black); grip.position.set(0, -0.14, 0.01); grip.rotation.x = -0.28; g.add(grip);
-  const guard = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 6, 12), WM.dark); guard.position.set(0, -0.07, 0.11); guard.rotation.y = Math.PI / 2; g.add(guard);
-  g.userData.muzzle = V3(0, 0, 0.47); return g;
+  const g = new THREE.Group(), slide = new THREE.Group(); g.add(slide);
+  slide.add(wExtrudeZ(wRRect(0.46, 0.085, 0.02, -0.06, -0.02), 0.08, WM.gunmetal, 0.006));
+  for (let i = 0; i < 6; i++) { const r = wBox(0.084, 0.06, 0.008, WM.black); r.position.set(0, 0.02, -0.03 + i * 0.016); slide.add(r); }
+  const fs = wBox(0.014, 0.022, 0.02, WM.black); fs.position.set(0, 0.075, 0.37); slide.add(fs);
+  const rs = wBox(0.05, 0.02, 0.02, WM.black); rs.position.set(0, 0.075, -0.04); slide.add(rs);
+  const port = wBox(0.082, 0.03, 0.08, WM.brass); port.position.set(0, 0.035, 0.12); slide.add(port);
+  const barrel = wCyl(0.022, 0.05, WM.steel, 12); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.02, 0.41); g.add(barrel);
+  const fr = new THREE.Shape(); fr.moveTo(-0.07, -0.02); fr.lineTo(0.38, -0.02); fr.lineTo(0.38, -0.05); fr.lineTo(0.12, -0.06); fr.lineTo(0.05, -0.06); fr.lineTo(-0.02, -0.29); fr.quadraticCurveTo(-0.04, -0.31, -0.1, -0.3); fr.lineTo(-0.13, -0.29); fr.lineTo(-0.08, -0.06); fr.lineTo(-0.07, -0.02);
+  g.add(wExtrudeZ(fr, 0.07, WM.polymer, 0.008));
+  const guard = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.01, 8, 16, Math.PI), WM.polymer); guard.position.set(0, -0.06, 0.09); guard.rotation.set(Math.PI, Math.PI / 2, 0); g.add(guard);
+  const trig = wBox(0.012, 0.045, 0.014, WM.black); trig.position.set(0, -0.075, 0.085); g.add(trig);
+  g.userData.slide = slide; g.userData.muzzle = V3(0, 0.02, 0.45); g.userData.port = V3(0, 0.05, 0.12); return g;
 }
+// pump shotgun: long barrel over a magazine tube, ribbed wooden fore-end, receiver, shaped stock
 function mkShotgun() {
   const g = new THREE.Group();
-  const barrel = wCyl(0.038, 0.95, WM.dark); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.03, 0.42); g.add(barrel);
-  const tube = wCyl(0.03, 0.7, WM.dark); tube.rotation.x = Math.PI / 2; tube.position.set(0, -0.045, 0.36); g.add(tube);
-  const pump = wBox(0.09, 0.08, 0.24, WM.wood); pump.position.set(0, -0.045, 0.4); g.add(pump); g.userData.pump = pump;
-  const recv = wBox(0.1, 0.14, 0.26, WM.dark); recv.position.set(0, 0, -0.1); g.add(recv);
-  const stock = wBox(0.08, 0.16, 0.42, WM.wood); stock.position.set(0, -0.06, -0.42); stock.rotation.x = 0.18; g.add(stock);
-  g.userData.muzzle = V3(0, 0.03, 0.92); return g;
+  const barrel = wCyl(0.034, 0.95, WM.gunmetal, 14); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.035, 0.46); g.add(barrel);
+  const bead = wCyl(0.008, 0.012, WM.brass, 8); bead.position.set(0, 0.075, 0.91); g.add(bead);
+  const tube = wCyl(0.028, 0.72, WM.gunmetal, 12); tube.rotation.x = Math.PI / 2; tube.position.set(0, -0.035, 0.38); g.add(tube);
+  const pump = wLathe([[0, -0.13], [0.05, -0.13], [0.056, -0.1], [0.05, -0.08], [0.056, -0.05], [0.05, -0.02], [0.056, 0.01], [0.05, 0.04], [0.056, 0.07], [0.05, 0.13], [0, 0.13]], WM.wood);
+  pump.rotation.x = Math.PI / 2; pump.position.set(0, -0.035, 0.42); g.add(pump); g.userData.pump = pump;
+  const rc = new THREE.Shape(); rc.moveTo(-0.26, -0.07); rc.lineTo(0.02, -0.07); rc.lineTo(0.02, 0.07); rc.lineTo(-0.2, 0.07); rc.quadraticCurveTo(-0.26, 0.07, -0.26, 0.02); rc.lineTo(-0.26, -0.07);
+  g.add(wExtrudeZ(rc, 0.09, WM.gunmetal, 0.008));
+  const st = new THREE.Shape(); st.moveTo(-0.26, 0.04); st.lineTo(-0.3, 0.05); st.lineTo(-0.78, 0.03); st.lineTo(-0.8, -0.16); st.lineTo(-0.68, -0.16); st.quadraticCurveTo(-0.45, -0.12, -0.3, -0.12); st.lineTo(-0.26, -0.07); st.lineTo(-0.26, 0.04);
+  g.add(wExtrudeZ(st, 0.075, WM.wood, 0.014));
+  const pad = wBox(0.08, 0.2, 0.025, WM.rubber); pad.position.set(0, -0.065, -0.8); g.add(pad);
+  const trig = wBox(0.012, 0.04, 0.014, WM.black); trig.position.set(0, -0.09, -0.08); g.add(trig);
+  g.userData.muzzle = V3(0, 0.035, 0.94); g.userData.port = V3(0.05, 0.02, -0.1); return g;
 }
+
 function mkDynamite() {
   const g = new THREE.Group();
   for (const [x, z] of [[-0.065, -0.03], [0.065, -0.03], [0, 0.08]]) { const c = wCyl(0.065, 0.52, WM.red); c.position.set(x, 0.26, z); g.add(c); }
@@ -24975,14 +25028,15 @@ function mkDynamite() {
   g.userData.fuseTip = V3(-0.07, 0.73, 0); return g;
 }
 
+
 const WPN = {
-  saw:      { name: 'Säge',         icon: '🪚', make: mkSaw,      K: { ...CUTK.rusty, gap: 0.05, strands: 3 }, push: 1 },
-  jigsaw:   { name: 'Stichsäge',    icon: '⚡', make: mkJigsaw,   K: { ...CUTK.rusty, gap: 0.045, strands: 2 }, push: 1 },
-  chainsaw: { name: 'Kettensäge',   icon: '⛓️', make: mkChainsaw, K: { ...CUTK.rusty, gap: 0.08, rag: 0.8, strands: 5 }, push: 1.2 },
-  axe:      { name: 'Axt',          icon: '🪓', make: mkAxe,      K: { ...CUTK.rusty, gap: 0.1, rag: 0.35, strands: 2 }, push: 1.3 },
-  gun:      { name: 'Pistole',      icon: '🔫', make: mkGun,      K: { ...CUTK.rusty, gap: 0.07, rag: 0.85, strands: 4 }, push: 1.1, scale: 1.3 },
-  shotgun:  { name: 'Schrotflinte', icon: '💥', make: mkShotgun,  K: { ...CUTK.rusty, gap: 0.12, rag: 0.9, strands: 6 }, push: 1.6, scale: 1.2 },
-  dynamite: { name: 'Dynamit',      icon: '🧨', make: mkDynamite, K: { ...CUTK.rusty, gap: 0.16, rag: 0.9, strands: 7 }, push: 2.2, scale: 1.7 },
+  saw:      { name: 'Säge',         icon: '🪚', make: mkSaw,      K: { ...CUTK.rusty, gap: 0.045, rag: 0.7, strands: 4 }, push: 1, endSplats: 0 },
+  jigsaw:   { name: 'Stichsäge',    icon: '⚡', make: mkJigsaw,   K: { ...CUTK.rusty, gap: 0.035, rag: 0.45, strands: 2 }, push: 1, endSplats: 0 },
+  chainsaw: { name: 'Kettensäge',   icon: '⛓️', make: mkChainsaw, K: { ...CUTK.rusty, gap: 0.085, rag: 0.9, strands: 6 }, push: 1.25, endSplats: 2 },
+  axe:      { name: 'Axt',          icon: '🪓', make: mkAxe,      K: { ...CUTK.rusty, gap: 0.11, rag: 0.4, strands: 3 }, push: 1.35, endSplats: 1 },
+  gun:      { name: 'Pistole',      icon: '🔫', make: mkGun,      K: { ...CUTK.rusty, gap: 0.06, rag: 0.85, strands: 5 }, push: 1.05, scale: 1.35, endSplats: 0 },
+  shotgun:  { name: 'Schrotflinte', icon: '💥', make: mkShotgun,  K: { ...CUTK.rusty, gap: 0.13, rag: 0.9, strands: 7 }, push: 1.6, scale: 1.2, endSplats: 2 },
+  dynamite: { name: 'Dynamit',      icon: '🧨', make: mkDynamite, K: { ...CUTK.rusty, gap: 0.16, rag: 0.9, strands: 7 }, push: 2.2, scale: 1.7, endSplats: 0 },
 };
 const WPN_ORDER = ['tear', 'scissors', 'saw', 'jigsaw', 'chainsaw', 'axe', 'gun', 'shotgun', 'dynamite'];
 const WPN_LABEL = k => k === 'tear' ? ['✋', 'Hände'] : k === 'scissors' ? ['✂️', 'Schere'] : [WPN[k].icon, WPN[k].name];
@@ -24993,15 +25047,15 @@ function goreStyle() {
   return wpnSel;
 }
 
-// ---- the picker over the play area, only while choosing a block to cut ----
+// ---- the picker: one dark strip, the chosen tool lit up ----
 let wpnBar = null;
 function wpnBarBuild() {
   const bar = document.createElement('div'); bar.id = 'wpnBar';
-  bar.style.cssText = 'position:absolute;left:0;right:0;top:8px;z-index:5;display:none;gap:6px;padding:0 10px 4px;overflow-x:auto;scrollbar-width:none;touch-action:pan-x';
+  bar.style.cssText = 'position:absolute;left:8px;right:8px;top:8px;z-index:5;display:none;gap:2px;padding:4px;overflow-x:auto;scrollbar-width:none;touch-action:pan-x;background:rgba(14,10,10,.82);border-radius:16px;box-shadow:0 4px 18px rgba(0,0,0,.35);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)';
   for (const k of WPN_ORDER) {
     const [ic, nm] = WPN_LABEL(k), b = document.createElement('button'); b.type = 'button'; b.dataset.w = k;
-    b.innerHTML = `<span style="font-size:21px;line-height:1.1">${ic}</span><span style="font-size:11px;font-weight:800;white-space:nowrap">${nm}</span>`;
-    b.style.cssText = 'flex:none;display:flex;flex-direction:column;align-items:center;gap:2px;min-width:64px;padding:6px 6px 5px;border-radius:14px;border:2px solid transparent;background:rgba(40,0,4,.8);color:#fff;font-family:inherit;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35);transition:transform .12s';
+    b.innerHTML = `<span style="font-size:19px;line-height:1.15;filter:saturate(.75)">${ic}</span><span style="font-size:10.5px;font-weight:700;letter-spacing:.01em;white-space:nowrap">${nm}</span>`;
+    b.style.cssText = 'flex:none;display:flex;flex-direction:column;align-items:center;gap:1px;min-width:60px;padding:6px 6px 5px;border-radius:12px;border:0;background:transparent;color:#cfc6c6;font-family:inherit;cursor:pointer;transition:background .15s,color .15s';
     b.addEventListener('click', e => { e.stopPropagation(); wpnSel = k; try { localStorage.setItem('bp.weapon', k); } catch (er) { } wpnBarSync(); });
     bar.appendChild(b);
   }
@@ -25010,7 +25064,7 @@ function wpnBarBuild() {
 }
 function wpnBarSync() {
   if (!wpnBar) return;
-  for (const b of wpnBar.children) { const on = b.dataset.w === wpnSel; b.style.borderColor = on ? '#ff3030' : 'transparent'; b.style.background = on ? 'rgba(160,0,12,.94)' : 'rgba(40,0,4,.8)'; b.style.transform = on ? 'scale(1.07)' : ''; }
+  for (const b of wpnBar.children) { const on = b.dataset.w === wpnSel; b.style.background = on ? 'linear-gradient(#7a0710,#4a0309)' : 'transparent'; b.style.color = on ? '#fff' : '#cfc6c6'; b.style.boxShadow = on ? 'inset 0 0 0 1px rgba(255,90,90,.45)' : 'none'; }
 }
 function wpnBarTick() {
   if (!wpnBar) wpnBarBuild();
@@ -25020,9 +25074,13 @@ function wpnBarTick() {
 
 // ---- the tool in the scene ----
 let WT = null;
+const WPN_BLOOD = new THREE.Color(0x3c0207);
 function wpnClear() {
   if (!WT) return;
-  scene.remove(WT.g); WT.g.traverse(o => { if (o.isMesh && o.geometry !== WPN_CASING) o.geometry.dispose(); }); WT = null;
+  scene.remove(WT.g);
+  WT.g.traverse(o => { if (o.isMesh && o.geometry !== WPN_CASING && o.geometry !== WPN_SHELL && !o.userData.shared) o.geometry.dispose(); });
+  for (const c of WT.coat || []) c.m.dispose();
+  WT = null;
 }
 function wpnGuard() { if (WT && (!G.cut || !G.cut.fx || G.cut.fx !== WT.F)) wpnClear(); }
 function wpnBasis(F) {
@@ -25045,22 +25103,42 @@ function wpnPlace(T, target, tip) {
   const t = tip.clone().applyMatrix4(T.model.matrix).multiplyScalar(T.g.scale.x).applyQuaternion(T.g.quaternion);
   T.g.position.copy(target).sub(t);
 }
-function wpnSpray(F, w, n, pw, y = TOP * 0.85) { juiceBurst(wpnAt(F, clamp(w, 0.03, F.len - 0.03), y), F.color, n, pw, 0.075 * Math.max(0.8, G.cut.sc)); }
-function wpnHurt(F, k, i) {
+function wpnHurt(F, k, i, voice = true) {
   const p = F.p; F.shake = Math.max(F.shake, 1 + 0.6 * k); F.trem = 1; p.contort = 1; p.contortHold = G.time + 0.3;
-  setMood(p, 'agony', 0.5); if (i != null && SND.yelp) SND.yelp(p, i % 3);
+  setMood(p, 'agony', 0.5); if (voice && i != null && SND.yelp) SND.yelp(p, i % 3);
 }
 function wpnDone(F) { if (F.parts) return; F.split.st.front = uAt(F, F.len); F.cutW = F.len; separate(F); }
 function wpnEvery(T, key, dt, every) { T[key] = (T[key] ?? 0) - dt; if (T[key] <= 0) { T[key] += every; return true; } return false; }
+// the steel picks up blood as it works
+function wpnCoat(T) { T.coat = []; T.blood = 0; T.model.traverse(o => { if (o.isMesh && (o.material === WM.steel || o.material === WM.chain)) { const base = o.material; o.material = base.clone(); T.coat.push({ m: o.material, c: base.color.clone(), r: base.roughness }); } }); }
+function wpnBleed(T, k) { if (!T.coat) return; T.blood = Math.min(1, T.blood + k); for (const c of T.coat) { c.m.color.copy(c.c).lerp(WPN_BLOOD, T.blood * 0.82); c.m.roughness = lerp(c.r, 0.08, T.blood); } }
+// blood thrown one way (a jet, a fan off a blade, what comes out behind a bullet)
+function wpnJet(pos, ci, dir, n, sp, spread, size) {
+  for (let i = 0; i < n; i++) juiceDrop(pos.clone(), ci, dir.clone().multiplyScalar(sp * rand(0.55, 1.15)).add(V3(rand(-1, 1), rand(-0.3, 1), rand(-1, 1)).multiplyScalar(spread)), size * rand(0.6, 1.3));
+}
+function wpnSpray(F, w, n, pw, y = TOP * 0.85) { juiceBurst(wpnAt(F, clamp(w, 0.03, F.len - 0.03), y), F.color, n, pw, 0.075 * Math.max(0.8, G.cut.sc)); }
+// a fine mist of small drops
+function wpnMist(pos, ci, n, sp) {
+  for (let i = 0; i < n; i++) juiceDrop(pos.clone().add(V3(rand(-0.03, 0.03), 0, rand(-0.03, 0.03))), ci, V3(rand(-1, 1) * sp, rand(0.3, 1.3) * sp, rand(-1, 1) * sp), rand(0.022, 0.04));
+}
+// a bullet hole on the skin: black centre, wet dark ring, stuck to the block until it comes apart
+const HOLE_GEO = new THREE.CircleGeometry(1, 16), HOLE_MAT = new THREE.MeshBasicMaterial({ color: 0x0c0001 });
+const HOLE_RIM = new THREE.MeshStandardMaterial({ color: 0x4a020a, roughness: 0.12, transparent: true, opacity: 0.92, envMap: ENV, envMapIntensity: 0.8 }); ENV_USERS.push(HOLE_RIM);
+function wpnHole(F, wp, r) {
+  const p = F.p; if (!p.m || !p.m.body) return;
+  const lp = p.m.body.worldToLocal(wp.clone()), g = new THREE.Group();
+  const rim = new THREE.Mesh(HOLE_GEO, HOLE_RIM); rim.scale.set(r * 2.1, r * 1.8, 1); rim.userData.shared = 1;
+  const h = new THREE.Mesh(HOLE_GEO, HOLE_MAT); h.scale.setScalar(r); h.position.z = 0.002; h.userData.shared = 1;
+  g.add(rim, h); g.rotation.set(-Math.PI / 2, 0, rand(0, TAU)); g.position.set(lp.x, TOP + 0.006, lp.z); p.m.body.add(g);
+}
 function wpnStart(F) {
   wpnClear();
   const W = WPN[F.style], p = F.p, B = wpnBasis(F);
   F.nSnip = 4; F.cutW = 0;
   const g = new THREE.Group(), model = W.make(); g.add(model); scene.add(g);
   g.quaternion.copy(B.q); g.scale.setScalar(B.s * (W.scale || 1));
-  WT = { g, model, F, B };
+  WT = { g, model, F, B }; wpnCoat(WT);
   setMood(p, 'scared'); p.contort = 0.3; SND.whimper && SND.whimper(p);
-  if (F.style === 'chainsaw') SND.goreBuzz && SND.goreBuzz(55, 1.2, 0.5);
 }
 function wpnRun(F, dt) {
   if (!WT || WT.F !== F) wpnStart(F);
@@ -25068,88 +25146,182 @@ function wpnRun(F, dt) {
   try { WRUN[F.style](F, dt, WT); } catch (e) { console.warn('weapon', e); wpnDone(F); }
 }
 function wpnAfter(F, kk, dt) {
-  if (!WT) return;
-  if (kk > 0.75) { wpnClear(); return; }
-  if (F.style === 'axe') return; // stays stuck where it went in, for a moment
-  WT.g.position.y += dt * 2.2 * WT.B.s;
+  const T = WT; if (!T) return;
+  if (kk > 1.1) { wpnClear(); return; }
+  if (T.blood > 0.2 && Math.random() < dt * 10 * T.blood) juiceDrop(T.g.position.clone().add(V3(rand(-0.1, 0.1), -0.05, rand(-0.1, 0.1)).multiplyScalar(T.B.s)), F.color, V3(0, -0.4, 0), rand(0.035, 0.06)); // it drips as it is taken away
+  if (F.style === 'axe') { if (kk > 0.55) T.g.position.y += dt * 2.6 * T.B.s; return; } // left in for a moment, then pulled out
+  if (F.style === 'chainsaw' && wpnEvery(T, 'snd', dt, 0.09)) SND.goreBuzz && SND.goreBuzz(lerp(130, 90, clamp(kk)), 1.1 * (1 - clamp(kk)));
+  T.g.position.y += dt * 1.6 * T.B.s;
 }
 
 const WRUN = {
+  // handsaw: slow, heavy strokes. It bites on the push and drags back; the cut goes deeper only on the push.
   saw(F, dt, T) {
-    const s = T.B.s, intro = 0.45, dur = clamp(F.len * 1.4, 2.2, 4.2), t = F.t;
-    const k = clamp((t - intro) / dur), w = k * F.len;
-    const phase = Math.max(0, t - intro) * TAU * 2.6, stroke = Math.sin(phase);
-    if (t >= intro) wpnFront(F, w);
-    T.model.rotation.set(-T.B.camSide * 0.7, 0, -0.22); // tipped toward the camera so the blade reads from above
-    const tgt = wpnAt(F, Math.max(w, 0.05), t < intro ? TOP * (1.4 - 1.1 * smooth(t / intro)) : TOP * 0.3);
-    tgt.addScaledVector(T.B.x, stroke * 0.3 * s);
-    wpnPlace(T, tgt, V3(0.5, 0, 0));
-    const stp = Math.floor(phase / Math.PI);
-    if (t >= intro && stp !== T.last) {
-      T.last = stp; SND.goreSaw && SND.goreSaw(1); wpnSpray(F, w, 3, 1);
-      if (stp % 2 === 0) wpnHurt(F, 0.5, stp); else F.shake = Math.max(F.shake, 1.2);
-      if (stp % 3 === 0 && BLUT.chunks) goreChunks(wpnAt(F, w, TOP * 0.7), F.color, G.cut.sc, 1);
+    const s = T.B.s, p = F.p, intro = 0.6, t = F.t, strokes = clamp(Math.round(F.len * 5), 5, 11), hz = 1.25;
+    const hs = Math.max(0, t - intro) * hz * 2, i = Math.floor(hs), ph = hs - i, push = i % 2 === 0, A = 0.36;
+    const pushes = Math.floor(i / 2) + (push ? smooth(ph) : 1), k = clamp(pushes / strokes), w = k * F.len;
+    T.model.rotation.set(-T.B.camSide * 0.55, 0, -0.16);
+    const off = t < intro ? A : push ? lerp(A, -A, smooth(ph)) : lerp(-A, A, smooth(ph));
+    const tgt = wpnAt(F, Math.max(w, 0.05), t < intro ? TOP * (1.5 - 1.2 * smooth(t / intro)) : TOP * (0.3 - (push ? 0.04 * Math.sin(ph * Math.PI) : 0)));
+    tgt.addScaledVector(T.B.x, off * s);
+    wpnPlace(T, tgt, V3(0.42, 0, 0));
+    if (t >= intro) {
+      wpnFront(F, w);
+      if (i !== T.last) {
+        T.last = i;
+        if (push) { SND.goreSaw && SND.goreSaw(1.1); if (i % 4 === 0) wpnHurt(F, 0.7, i >> 1); else { F.shake = Math.max(F.shake, 1.3); p.contort = 1; } }
+        else SND.goreSaw && SND.goreSaw(0.45);
+        if (push && BLUT.chunks && i % 3 === 0) goreChunks(wpnAt(F, w, TOP * 0.75), F.color, G.cut.sc, 2, 0.35); // crumbs of meat out of the kerf
+        wpnBleed(T, 0.05);
+      }
+      if (wpnEvery(T, 'drag', dt, 0.05)) { const kerf = wpnAt(F, w, TOP * 0.7); juiceDrop(kerf, F.color, T.B.x.clone().multiplyScalar((push ? -1 : 1) * rand(0.6, 1.2)).add(V3(rand(-0.2, 0.2), rand(0.2, 0.7), rand(-0.2, 0.2))), rand(0.04, 0.065)); } // dragged along by the blade
+      oozeAt(F, uAt(F, w), dt, 5);
+      if (i > 6 && !T.sob && Math.random() < dt * 0.6) { T.sob = 1; SND.sobWail ? SND.sobWail(p, 1) : SND.sob && SND.sob(p, 1); }
     }
-    oozeAt(F, uAt(F, w), dt, 6);
-    if (k >= 1) wpnDone(F);
+    if (k >= 1 && t > intro + 0.2) wpnDone(F);
   },
+  // jigsaw: drops onto the top, then hums along the line throwing a fine red mist
   jigsaw(F, dt, T) {
-    const s = T.B.s, intro = 0.4, dur = clamp(F.len * 1.1, 1.6, 3.2), t = F.t, k = clamp((t - intro) / dur), w = k * F.len;
-    if (t >= intro) wpnFront(F, w);
-    wpnPlace(T, wpnAt(F, Math.max(w, 0.02), t < intro ? TOP + (1 - t / intro) * 0.6 : TOP), V3(0.24, 0.03, 0));
-    T.model.rotation.x = -T.B.camSide * 0.4;
-    T.model.userData.blade.position.y = -0.15 + Math.sin(F.t * 95) * 0.05;
-    T.g.position.addScaledVector(T.B.z, (Math.random() - 0.5) * 0.012 * s);
-    if (wpnEvery(T, 'snd', dt, 0.09)) SND.goreBuzz && SND.goreBuzz(t < intro ? 120 : 165, 0.9);
+    const s = T.B.s, intro = 0.5, dur = clamp(F.len * 1.4, 1.9, 3.6), t = F.t;
+    T.k = (T.k || 0) + (t >= intro ? dt / dur * (0.75 + 0.5 * Math.random()) : 0); const k = clamp(T.k), w = k * F.len;
+    T.model.rotation.set(-T.B.camSide * 0.3, 0, 0);
+    wpnPlace(T, wpnAt(F, Math.max(w, 0.02), t < intro ? TOP + (1 - easeOut(t / intro)) * 0.7 : TOP), V3(0.26, 0.02, 0));
+    T.model.userData.blade.position.y = 0.02 + Math.sin(F.t * 105) * 0.04;
+    T.g.position.add(V3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(0.006 * s));
+    if (wpnEvery(T, 'snd', dt, 0.085)) SND.goreBuzz && SND.goreBuzz(t < intro ? 175 : rand(135, 150), 0.85);
     if (t >= intro) {
-      T.spA = (T.spA ?? 0) + dt; while (T.spA > 0.045) { T.spA -= 0.045; wpnSpray(F, w, 2, 1.15); }
-      if (wpnEvery(T, 'ht', dt, 0.55)) wpnHurt(F, 0.6, (F.t * 3) | 0);
-      oozeAt(F, uAt(F, w), dt, 8);
-      F.shake = Math.max(F.shake, 1.25);
+      wpnFront(F, w); F.shake = Math.max(F.shake, 1.15);
+      if (wpnEvery(T, 'mist', dt, 0.03)) wpnMist(wpnAt(F, w, TOP * 0.9), F.color, 3, 0.85);
+      if (wpnEvery(T, 'ht', dt, 0.6)) wpnHurt(F, 0.6, (F.t * 3) | 0, Math.random() < 0.6);
+      wpnBleed(T, dt * 0.3); oozeAt(F, uAt(F, w), dt, 7);
     }
     if (k >= 1) wpnDone(F);
   },
+  // chainsaw: revs, bites, bogs down, kicks back, and throws a rooster tail of blood and meat out behind the bar
   chainsaw(F, dt, T) {
-    const s = T.B.s, intro = 0.6, dur = clamp(F.len * 0.8, 1.3, 2.6), t = F.t, k = clamp((t - intro) / dur), w = k * F.len;
-    T.model.rotation.set(-T.B.camSide * 0.75, 0, -0.5);
-    const lift = t < intro ? (1 - smooth(t / intro)) * 0.7 : 0;
-    wpnPlace(T, wpnAt(F, Math.max(w, 0.03), TOP * 0.35 + lift), V3(0.62, 0.05, 0));
-    T.g.position.add(V3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(0.012 * s));
-    if (wpnEvery(T, 'snd', dt, 0.08)) SND.goreBuzz && SND.goreBuzz(t < intro ? 70 : 95, 1.3);
+    const s = T.B.s, p = F.p, intro = 0.85, dur = clamp(F.len * 1.05, 1.6, 3), t = F.t;
+    const bog = t >= intro ? 0.5 + 0.5 * Math.sin(t * 7.3) * Math.sin(t * 2.1) : 0;
+    T.k = (T.k || 0) + (t >= intro ? dt / dur * (1.25 - bog) : 0); const k = clamp(T.k), w = k * F.len;
+    T.kick = Math.max(0, (T.kick || 0) - dt * 5);
+    if (t >= intro && wpnEvery(T, 'kk', dt, rand(0.55, 0.9))) { T.kick = 1; SND.goreChop && SND.goreChop(0.35); if (BLUT.chunks) goreChunks(wpnAt(F, w, TOP * 0.8), F.color, G.cut.sc, 3, 0.7, T.B.x.clone().negate().add(V3(0, 0.8, 0)).normalize()); }
+    T.model.rotation.set(-T.B.camSide * 0.6, 0, -0.55 + T.kick * 0.35);
+    const lift = t < intro ? (1 - smooth(t / intro)) * 0.75 : 0;
+    const tgt = wpnAt(F, Math.max(w, 0.03), TOP * 0.35 + lift).addScaledVector(T.B.x, -T.kick * 0.16 * s).add(V3(0, T.kick * 0.1 * s, 0));
+    wpnPlace(T, tgt, V3(0.7, 0.02, 0));
+    T.g.position.add(V3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar((t < intro ? 0.006 : 0.014) * s));
+    T.model.userData.chain.position.x = (t * (t < intro ? 1.2 : 2.2)) % 0.054;
+    if (wpnEvery(T, 'snd', dt, 0.07)) SND.goreBuzz && SND.goreBuzz(t < intro ? lerp(60, 135, smooth(t / intro)) : 78 - bog * 18 + rand(-4, 4), 1.35);
     if (t >= intro) {
-      wpnFront(F, w); F.shake = Math.max(F.shake, 1.6); GFX.shake = Math.max(GFX.shake, 0.45);
-      T.spA = (T.spA ?? 0) + dt; while (T.spA > 0.03) { T.spA -= 0.03; wpnSpray(F, w, 3, 1.7); }
-      if (wpnEvery(T, 'ch', dt, 0.2) && BLUT.chunks) goreChunks(wpnAt(F, w, TOP * 0.8), F.color, G.cut.sc, 2);
-      if (wpnEvery(T, 'scr', dt, 0.7) && BLUT.screen) goreSplatScreen(1, 0.85);
-      if (wpnEvery(T, 'ht', dt, 0.45)) wpnHurt(F, 0.9, (F.t * 4) | 0);
-      oozeAt(F, uAt(F, w), dt, 10);
+      wpnFront(F, w); F.shake = Math.max(F.shake, 1.5 + bog * 0.4); GFX.shake = Math.max(GFX.shake, 0.3 + T.kick * 0.5);
+      const back = T.B.x.clone().negate().multiplyScalar(0.8).add(V3(0, 1, 0)).normalize();
+      T.spA = (T.spA ?? 0) + dt; while (T.spA > 0.022) { T.spA -= 0.022; wpnJet(wpnAt(F, w, TOP * 0.75), F.color, back, 3, 3.4, 0.55, 0.06); }
+      if (wpnEvery(T, 'scr', dt, 1.1) && BLUT.screen) goreSplatScreen(1, 0.7);
+      if (wpnEvery(T, 'ht', dt, 0.5)) wpnHurt(F, 1, (F.t * 4) | 0);
+      wpnBleed(T, dt * 0.45); oozeAt(F, uAt(F, w), dt, 10);
     }
     if (k >= 1) wpnDone(F);
   },
+  // axe: wind up, hang, fall. It sticks in the bone and has to be wrenched out before the next one.
   axe(F, dt, T) {
-    const n = F.len > 1.2 ? 3 : 2, cyc = 0.95, intro = 0.3, t = F.t - intro, s = T.B.s, sign = -T.B.camSide;
-    const i = clamp(Math.floor(Math.max(0, t) / cyc), 0, n - 1), tau = t - i * cyc;
+    const p = F.p, n = F.len > 1.2 ? 3 : 2, cyc = 1.55, intro = 0.35, t = F.t - intro, sign = -T.B.camSide;
+    const i = clamp(Math.floor(Math.max(0, t) / cyc), 0, n - 1), tau = t - i * cyc, last = i === n - 1;
     const wc = F.len * (i + 0.5) / n, piv = T.model.userData.pivot;
-    let ang, sink = 0;
-    if (t < 0) ang = 0.9 * smooth(F.t / intro);
-    else if (tau < 0.5) ang = lerp(i ? 0 : 0.9, 2.3, smooth(tau / 0.5));
-    else if (tau < 0.6) ang = lerp(2.3, 0, easeIn((tau - 0.5) / 0.1));
-    else { ang = Math.sin((tau - 0.6) * 40) * 0.03 * (1 - clamp((tau - 0.6) / 0.3)); sink = 1; }
+    let ang, depth = 0;
+    if (t < 0) ang = 0.6 * smooth(F.t / intro);
+    else if (tau < 0.55) ang = lerp(i ? 0.25 : 0.6, 2.35, smooth(tau / 0.55));
+    else if (tau < 0.7) ang = 2.35 + Math.sin((tau - 0.55) * 30) * 0.015; // held at the top
+    else if (tau < 0.79) ang = lerp(2.35, 0, easeIn((tau - 0.7) / 0.09));
+    else if (tau < 1.1 || last) { ang = Math.sin((tau - 0.79) * 45) * 0.035 * Math.max(0, 1 - (tau - 0.79) / 0.3); depth = 1; } // stuck, quivering
+    else { const e = (tau - 1.1) / 0.45, jerk = e < 0.35 ? smooth(e / 0.35) * 0.12 : e < 0.55 ? 0.12 : lerp(0.12, 0.25, smooth((e - 0.55) / 0.45)); ang = jerk * 2; depth = 1 - smooth((e - 0.5) / 0.5); } // wrenched loose
     piv.rotation.x = ang * sign;
-    wpnPlace(T, wpnAt(F, wc, TOP * (sink ? 0.35 : 1)), V3(0, 0, 0));
-    if (t >= 0 && tau >= 0.6 && T.hit !== i) {
+    wpnPlace(T, wpnAt(F, wc, TOP * (1 - 0.62 * depth)), V3(0, 0, 0));
+    if (t >= 0 && tau >= 0.79 && T.hit !== i) {
       T.hit = i; wpnFront(F, F.len * (i + 1) / n);
-      for (let j = 0; j < 3; j++) wpnSpray(F, wc + (j - 1) * 0.15, 6, 1.9);
-      if (BLUT.chunks) goreChunks(wpnAt(F, wc, TOP * 0.8), F.color, G.cut.sc, 6);
-      GFX.shake = Math.max(GFX.shake, 1.5); GFX.flash = Math.max(GFX.flash, 0.45);
-      if (BLUT.screen) goreSplatScreen(2, 0.9);
-      SND.goreChop && SND.goreChop(1); wpnHurt(F, 1, i); F.p.fxBy = -0.08;
-      if (i === n - 1) wpnDone(F);
+      const at = wpnAt(F, wc, TOP * 0.85);
+      for (const sd of [-1, 1]) wpnJet(at, F.color, T.B.z.clone().multiplyScalar(sd).add(V3(0, 0.9, 0)).normalize(), 6, 2.2, 0.5, 0.07); // flung out to both sides of the blade
+      if (BLUT.chunks) goreChunks(at, F.color, G.cut.sc, 4, 0.6);
+      GFX.shake = Math.max(GFX.shake, 1.6); GFX.flash = Math.max(GFX.flash, 0.55);
+      if (last && BLUT.screen) goreSplatScreen(1, 1.1);
+      SND.goreChop && SND.goreChop(1.2); SND.crunch && SND.crunch(1); wpnHurt(F, 1, i); p.fxBy = -0.09; wpnBleed(T, 0.3);
+      if (last) wpnDone(F);
     }
-    if (t >= 0 && tau > 0.6) oozeAt(F, uAt(F, wc), dt, 8);
+    if (t >= 0 && tau > 1.1 && !last && T.wr !== i) { T.wr = i; SND.stretchCreak && SND.stretchCreak(0.9); SND.tteudeukWet && SND.tteudeukWet(0.9); p.fxBy = 0.05; SND.moan && SND.moan(p, 1.1); }
+    if (t >= 0 && tau > 1.25 && tau < 1.5 && !last && Math.random() < dt * 25) wpnJet(wpnAt(F, wc, TOP * 0.9), F.color, V3(0, 1, 0), 1, 1.4, 0.3, 0.05); // strings of it come up with the blade
+    if (t >= 0 && tau > 0.79) oozeAt(F, uAt(F, wc), dt, 9);
   },
-  gun(F, dt, T) { wpnShoot(F, dt, T, false); },
-  shotgun(F, dt, T) { wpnShoot(F, dt, T, true); },
+  // pistol: deliberate shots. Small black entry holes on top, the slide cycles, the casing flies, and it comes out underneath.
+  gun(F, dt, T) {
+    const s = T.B.s, p = F.p, intro = 0.7, gap = 0.48, t = F.t - intro, n = clamp(Math.round(F.len / 0.24), 3, 6);
+    const i = Math.floor(Math.max(0, t) / gap), ii = clamp(i, 0, n - 1), tau = t - ii * gap;
+    const side = ii % 2 ? 1 : -1, aimW = F.len * (ii + 0.5) / n;
+    T.aim = T.aim == null ? aimW : lerp(T.aim, aimW, clamp(dt * 9));
+    const tgt = wpnAt(F, T.aim, TOP).addScaledVector(T.B.z, side * 0.07 * s);
+    T.rec = Math.max(0, (T.rec || 0) - dt * 7);
+    const pos = tgt.clone().addScaledVector(T.B.y, 0.95 * s).addScaledVector(T.B.z, -T.B.camSide * 0.5 * s).addScaledVector(T.B.x, -0.3 * s);
+    if (t < 0) pos.addScaledVector(T.B.y, (1 - smooth(F.t / intro)) * 1.2 * s);
+    const back = V3().subVectors(pos, tgt).normalize();
+    T.g.position.copy(pos).addScaledVector(back, T.rec * 0.1 * s);
+    if (t >= 0 && tau < 0.2) T.g.position.add(V3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(0.004 * s)); // steadying
+    T.g.lookAt(tgt); T.g.rotateX(-T.rec * 0.5);
+    T.model.userData.slide.position.z = -0.09 * Math.max(0, T.rec * 2 - 1);
+    if (t >= 0 && i < n && i !== T.last && tau >= 0.22) {
+      T.last = i; T.rec = 1;
+      T.g.updateMatrixWorld(true);
+      const muz = T.g.localToWorld(T.model.userData.muzzle.clone()), dir = V3().subVectors(tgt, muz).normalize();
+      spawn('spark', muz, V3(0, 0.2, 0), 0.06, 0.45 * s, { g: 0 });
+      for (let j = 0; j < 3; j++) spawn('dust', muz.clone(), V3(rand(-0.1, 0.1), rand(0.25, 0.5), rand(-0.1, 0.1)), rand(1, 1.6), rand(0.12, 0.2) * s, { g: -0.15, grow: 2.2, op: 0.4, color: 0x8a8a8a });
+      wpnHole(F, tgt, 0.03);
+      wpnMist(tgt.clone().add(V3(0, 0.02, 0)), F.color, 5, 0.55); // a puff where it goes in
+      wpnJet(wpnAt(F, aimW, TOP * 0.2), F.color, dir.clone().add(V3(0, -0.2, 0)).normalize(), 8, 3.6, 0.35, 0.065); // and the rest comes out the far side
+      wpnFront(F, F.len * (ii + 1) / n);
+      SND.goreShot && SND.goreShot(1); GFX.shake = Math.max(GFX.shake, 0.55); p.fxBy = -0.05;
+      wpnHurt(F, 0.9, i, i < 2); if (i >= 2) { if (Math.random() < 0.5) SND.moan && SND.moan(p, 1.2); else SND.sniffle && SND.sniffle(p); } // it stops screaming after the first ones
+      if (BLUT.chunks && i % 2) goreChunks(wpnAt(F, aimW, TOP * 0.2), F.color, G.cut.sc, 2, 0.5, dir);
+      const port = T.g.localToWorld(T.model.userData.port.clone()), cs = new THREE.Mesh(WPN_CASING, WM.brass);
+      cs.scale.setScalar(s); cs.position.copy(port); cs.rotation.set(rand(0, TAU), 0, rand(0, TAU)); scene.add(cs);
+      SHARDS.push({ s: cs, v: V3().crossVectors(dir, V3(0, 1, 0)).normalize().multiplyScalar(rand(1.4, 2.2) * -T.B.camSide).add(V3(0, rand(2, 2.8), 0)), spin: V3(rand(-24, 24), rand(-24, 24), rand(-24, 24)), t: -4, rest: false });
+    }
+    if (t >= n * gap + 0.45) wpnDone(F);
+  },
+  // pump shotgun: point blank. A spread of pellet holes, everything behind it blown out in a cone; rack it, and again.
+  shotgun(F, dt, T) {
+    const s = T.B.s, p = F.p, intro = 0.75, gap = 1.35, t = F.t - intro, n = 2;
+    const i = Math.floor(Math.max(0, t) / gap), ii = clamp(i, 0, n - 1), tau = t - ii * gap;
+    const aimW = F.len * (ii ? 0.74 : 0.28);
+    T.aim = T.aim == null ? aimW : lerp(T.aim, aimW, clamp(dt * 6));
+    const tgt = wpnAt(F, T.aim, TOP);
+    T.rec = Math.max(0, (T.rec || 0) - dt * 3.5);
+    const pos = tgt.clone().addScaledVector(T.B.y, 0.75 * s).addScaledVector(T.B.z, -T.B.camSide * 0.42 * s).addScaledVector(T.B.x, -0.45 * s);
+    if (t < 0) pos.addScaledVector(T.B.y, (1 - smooth(F.t / intro)) * 1.3 * s);
+    const back = V3().subVectors(pos, tgt).normalize();
+    T.g.position.copy(pos).addScaledVector(back, T.rec * 0.28 * s);
+    T.g.lookAt(tgt); T.g.rotateX(-T.rec * 0.7);
+    const pk = ii === 0 && t > 0.35 && t < 1.05 ? Math.sin((t - 0.35) / 0.7 * Math.PI) : 0; // rack it between the two
+    T.model.userData.pump.position.z = 0.42 - 0.17 * pk;
+    if (pk > 0.95 && !T.racked) {
+      T.racked = 1; SND.goreClick && SND.goreClick();
+      T.g.updateMatrixWorld(true); const port = T.g.localToWorld(T.model.userData.port.clone()), sh = new THREE.Mesh(WPN_SHELL, WM.shell);
+      sh.scale.setScalar(s); sh.position.copy(port); scene.add(sh);
+      SHARDS.push({ s: sh, v: V3(0, rand(2.4, 3), 0).addScaledVector(T.B.z, -T.B.camSide * rand(1.2, 1.8)), spin: V3(rand(-14, 14), rand(-14, 14), rand(-14, 14)), t: -5, rest: false });
+    }
+    if (t >= 0 && i < n && i !== T.last && tau >= 0.15) {
+      T.last = i; T.rec = 1;
+      T.g.updateMatrixWorld(true);
+      const muz = T.g.localToWorld(T.model.userData.muzzle.clone()), dir = V3().subVectors(tgt, muz).normalize();
+      spawn('spark', muz, V3(0, 0.3, 0), 0.08, 0.95 * s, { g: 0 });
+      for (let j = 0; j < 6; j++) spawn('dust', muz.clone(), dir.clone().multiplyScalar(rand(0.3, 0.8)).add(V3(rand(-0.2, 0.2), rand(0.3, 0.6), rand(-0.2, 0.2))), rand(1.2, 2), rand(0.18, 0.32) * s, { g: -0.2, grow: 2.4, op: 0.5, color: 0x7a7a7a });
+      for (let j = 0; j < 14; j++) { const a = rand(0, TAU), r = Math.sqrt(Math.random()) * 0.24; wpnHole(F, tgt.clone().addScaledVector(T.B.x, Math.cos(a) * r * s).addScaledVector(T.B.z, Math.sin(a) * r * s), rand(0.014, 0.022)); }
+      const lo = ii ? 0.5 : 0, hi = ii ? 1 : 0.58;
+      for (let j = 0; j < 5; j++) wpnJet(wpnAt(F, F.len * lerp(lo, hi, (j + 0.5) / 5), TOP * rand(0.2, 0.6)), F.color, dir.clone().add(V3(0, 0.15, 0)).normalize(), 7, 4.4, 0.8, 0.07);
+      wpnFront(F, F.len * hi);
+      if (BLUT.chunks) goreChunks(wpnAt(F, aimW, TOP * 0.4), F.color, G.cut.sc, 12, 0.8, dir);
+      GFX.shake = Math.max(GFX.shake, 1.7); GFX.flash = Math.max(GFX.flash, 0.6); if (BLUT.screen) goreSplatScreen(2, 1);
+      SND.goreShot && SND.goreShot(1.8); SND.goreChop && SND.goreChop(0.6);
+      wpnHurt(F, 1, i, i === 0); if (i) SND.groan && SND.groan(p);
+      p.fxBy = -0.1;
+    }
+    if (t >= gap + 0.15 + 0.3) wpnDone(F);
+  },
   dynamite(F, dt, T) {
     const p = F.p, s = T.B.s, place = 0.5, fuse = 2.4, t = F.t, wm = F.len / 2;
     wpnPlace(T, wpnAt(F, wm, TOP * 0.15 + (t < place ? (1 - easeOut(t / place)) * 1.5 : 0)), V3(0, 0, 0));
@@ -25165,7 +25337,7 @@ const WRUN = {
     if (t >= place + fuse && !T.boom) {
       T.boom = 1; T.g.visible = false;
       const c = wpnAt(F, wm, TOP * 0.5);
-      GFX.flash = 1; GFX.shake = 2.6; if (BLUT.screen) goreSplatScreen(7, 1.3);
+      GFX.flash = 1; GFX.white = 0.9; GFX.shake = 2.6; if (BLUT.screen) goreSplatScreen(7, 1.3);
       SND.goreBoom && SND.goreBoom(1.2);
       for (let j = 0; j <= 6; j++) wpnSpray(F, F.len * j / 6, 9, 2.4, TOP * rand(0.3, 1));
       if (BLUT.chunks) goreChunks(c, F.color, G.cut.sc, 24);
@@ -25176,44 +25348,6 @@ const WRUN = {
     }
   },
 };
-function wpnShoot(F, dt, T, big) {
-  const s = T.B.s, intro = 0.5, t = F.t - intro, n = big ? 2 : clamp(Math.round(F.len / 0.2), 4, 9), gap = big ? 0.95 : 0.17;
-  const i = Math.floor(Math.max(0, t) / gap), ii = clamp(i, 0, n - 1);
-  const aimW = big ? F.len * (ii ? 0.75 : 0.27) : F.len * (ii + 0.5) / n;
-  T.aim = T.aim == null ? aimW : lerp(T.aim, aimW, clamp(dt * 18));
-  const tgt = wpnAt(F, T.aim, TOP * 0.6);
-  T.rec = Math.max(0, (T.rec || 0) - dt * (big ? 4 : 8));
-  const pos = tgt.clone().addScaledVector(T.B.y, (big ? 1.25 : 1) * s).addScaledVector(T.B.z, -T.B.camSide * 0.6 * s).addScaledVector(T.B.x, -0.25 * s);
-  if (t < 0) pos.addScaledVector(T.B.y, (1 - smooth(F.t / intro)) * 1.2 * s);
-  const back = V3().subVectors(pos, tgt).normalize();
-  T.g.position.copy(pos).addScaledVector(back, T.rec * (big ? 0.22 : 0.12) * s);
-  T.g.lookAt(tgt); T.g.rotateX(-T.rec * (big ? 0.6 : 0.45));
-  if (big && T.model.userData.pump) { const pk = t > gap * 0.35 && t < gap * 0.8 ? Math.sin((t - gap * 0.35) / (gap * 0.45) * Math.PI) : 0; T.model.userData.pump.position.z = 0.4 - 0.16 * pk; if (pk > 0.9 && !T.pumped) { T.pumped = 1; SND.goreClick && SND.goreClick(); } }
-  if (t >= 0 && i < n && i !== T.last) {
-    T.last = i; T.rec = 1;
-    T.g.updateMatrixWorld(true);
-    const muz = T.g.localToWorld(T.model.userData.muzzle.clone()), dir = V3().subVectors(tgt, muz).normalize();
-    spawn('spark', muz, V3(0, 0.3, 0), 0.08, (big ? 0.9 : 0.55) * s, { g: 0 });
-    spawn('dust', muz, dir.clone().multiplyScalar(-0.4).add(V3(0, 0.6, 0)), 0.7, 0.35 * s, { g: -0.3, grow: 2, op: 0.6, color: 0x777777 });
-    const lo = big ? (ii ? 0.45 : 0) : ii / n, hi = big ? (ii ? 1 : 0.55) : (ii + 1) / n;
-    const hits = big ? 9 : 1;
-    for (let h = 0; h < hits; h++) {
-      const wh = F.len * (big ? lerp(lo, hi, (h + 0.5) / hits) + rand(-0.04, 0.04) : (lo + hi) / 2);
-      const hp = wpnAt(F, wh, TOP * rand(0.45, 0.85));
-      juiceBurst(hp, F.color, big ? 4 : 6, big ? 1.8 : 1.5, 0.075 * Math.max(0.8, G.cut.sc));
-      for (let j = 0; j < (big ? 3 : 6); j++) juiceDrop(hp.clone(), F.color, dir.clone().multiplyScalar(rand(3, 5.5)).add(V3(rand(-0.7, 0.7), rand(0.4, 1.6), rand(-0.7, 0.7))), rand(0.05, 0.09)); // out the other side
-    }
-    wpnFront(F, F.len * hi);
-    if (BLUT.chunks) goreChunks(wpnAt(F, F.len * (lo + hi) / 2, TOP * 0.7), F.color, G.cut.sc, big ? 10 : 2);
-    if (big) { GFX.shake = Math.max(GFX.shake, 1.5); GFX.flash = Math.max(GFX.flash, 0.4); if (BLUT.screen) goreSplatScreen(3, 1); T.pumped = 0; }
-    else GFX.shake = Math.max(GFX.shake, 0.6);
-    SND.goreShot && SND.goreShot(big ? 1.7 : 1); if (big) SND.goreChop && SND.goreChop(0.6);
-    wpnHurt(F, big ? 1 : 0.8, i);
-    const cs = new THREE.Mesh(WPN_CASING, big ? WM.red : WM.brass); cs.scale.setScalar(s * (big ? 1.5 : 1)); cs.position.copy(muz).addScaledVector(dir, -0.3 * s); cs.rotation.set(rand(0, TAU), 0, rand(0, TAU)); scene.add(cs);
-    SHARDS.push({ s: cs, v: V3().crossVectors(dir, V3(0, 1, 0)).normalize().multiplyScalar(rand(1.5, 2.5) * -T.B.camSide).add(V3(0, rand(2, 3), 0)), spin: V3(rand(-20, 20), rand(-20, 20), rand(-20, 20)), t: -4, rest: false });
-  }
-  if (t >= n * gap + (big ? 0.15 : 0.3)) wpnDone(F);
-}
 function goreTick(rdt, dt) {
   try {
     GFX.shake *= Math.exp(-rdt * 6); if (GFX.shake < 0.003) GFX.shake = 0;
