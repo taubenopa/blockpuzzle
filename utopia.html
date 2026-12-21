@@ -14779,6 +14779,10 @@ const BLUT = {
   bleedForever: true, // zerstörte Teile bluten weiter, auch in der Leiste und auf dem Brett
   binOverflow: true,  // voller Mülleimer läuft über
   binFull: 5,         // ab so vielen Teilen läuft er über
+  weaponTable: true,  // Waffen liegen auf einem Tisch und werden dort angetippt (statt der Leiste)
+  ambush: true,       // Überfall in einem Level: Figur greift die Pistole, schnell die Axt nehmen!
+  ambushLevel: 10,    // in welchem Level (zum Ausprobieren: #ueberfall hinten an die Adresse hängen)
+  ambushTime: 1.5,    // so viele Sekunden hat man, um die Axt zu nehmen
 };
 const PALETTE = ['#ff4560', '#ff8a12', '#ffd21a', '#9cf02c', '#22e070', '#0fe0c8', '#22c0ff', '#3f78ff', '#8a5cff', '#d356ff', '#ff4cc2', '#ff3a78'];
 const SLAB = { depth: 0.22, bevel: 0.05, y: 0.07 };
@@ -25084,6 +25088,7 @@ function wpnBarSync() {
   for (const b of wpnBar.children) { const on = b.dataset.w === wpnSel; b.style.background = on ? 'linear-gradient(#7a0710,#4a0309)' : 'transparent'; b.style.color = on ? '#fff' : '#cfc6c6'; b.style.boxShadow = on ? 'inset 0 0 0 1px rgba(255,90,90,.45)' : 'none'; }
 }
 function wpnBarTick() {
+  if (BLUT.weaponTable && tableTick()) return;
   if (!wpnBar) wpnBarBuild();
   const show = !!(BLUT.weapons && G.cut && G.cut.mode !== 'anim' && !G.rescue && G.mode === 'play');
   const d = show ? 'flex' : 'none'; if (wpnBar.style.display !== d) wpnBar.style.display = d;
@@ -25485,7 +25490,7 @@ function goreHudTick() {
     stageEl.appendChild(gHud);
   }
   const txt = `💀 ${GSTAT.kills}   🩸 ${GSTAT.liters.toFixed(1).replace('.', ',')} L`; if (gHud.textContent !== txt) gHud.textContent = txt;
-  const top = wpnBar && wpnBar.style.display !== 'none' ? '84px' : '10px'; if (gHud.style.top !== top) gHud.style.top = top;
+  const top = wpnBar && wpnBar.style.display !== 'none' ? (wpnBar.offsetHeight + 16) + 'px' : '10px'; if (gHud.style.top !== top) gHud.style.top = top;
   const show = G.mode === 'play' && !G.rescue ? 'flex' : 'none'; if (gHud.style.display !== show) gHud.style.display = show;
 }
 function goreCount(liters) { if (G.rescue) return; GSTAT.kills++; GSTAT.liters += liters; try { localStorage.setItem('bp.goreStats', JSON.stringify(GSTAT)); } catch (e) { } }
@@ -25665,10 +25670,307 @@ function goreUltra2Tick(rdt, dt) {
   goreDyingUpdate(dt); goreFlapsUpdate(dt); goreBinOverflow(dt); goreBinRuns(dt);
   for (let i = FACELESS.length - 1; i >= 0; i--) { const q = FACELESS[i]; if (!q.m || !q.m.face) { FACELESS.splice(i, 1); continue; } if (q.m.face.visible) q.m.face.visible = false; }
 }
+
+/* ===== WAFFENTISCH (Auswahl) + LEVEL-10-ÜBERFALL ===== */
+// its own little 3D view over the play area, with its own renderer so taps on it never reach the board
+function mkScissorsTool() {
+  const g = new THREE.Group();
+  for (const sd of [-1, 1]) {
+    const bs = new THREE.Shape(); bs.moveTo(0, -0.03); bs.lineTo(0.62, -0.005); bs.quadraticCurveTo(0.66, 0, 0.62, 0.012); bs.lineTo(0, 0.04); bs.lineTo(0, -0.03);
+    const b = wExtrude(bs, 0.012, WM.steel, 0.003); b.rotation.z = sd * 0.16; b.position.z = sd * 0.008; g.add(b);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.028, 10, 20), WM.red); ring.position.set(-0.16, sd * 0.09, sd * 0.008); ring.scale.set(1.2, 0.8, 1); g.add(ring);
+  }
+  const pin = wCyl(0.02, 0.05, WM.brass, 10); pin.rotation.x = Math.PI / 2; g.add(pin);
+  return g;
+}
+function mkHandsTool() { // a pair of rubber gloves, for tearing with bare hands
+  const g = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ color: 0xe8c3a6, roughness: 0.55 });
+  for (const sd of [-1, 1]) {
+    const h = new THREE.Group(); h.position.x = sd * 0.2; h.rotation.y = sd * 0.25; g.add(h);
+    const palm = wExtrude(wRRect(0.22, 0.26, 0.08), 0.07, mat, 0.02); h.add(palm);
+    for (let i = 0; i < 4; i++) { const f = wCyl(0.026, 0.16 - Math.abs(i - 1.5) * 0.02, mat, 8); f.position.set(-0.075 + i * 0.05, 0.2 - Math.abs(i - 1.5) * 0.01, 0); h.add(f); }
+    const th = wCyl(0.028, 0.12, mat, 8); th.position.set(sd * -0.14, 0.02, 0); th.rotation.z = sd * 0.9; h.add(th);
+    const cuff = wCyl(0.11, 0.06, mat, 14); cuff.position.y = -0.15; cuff.scale.z = 0.4; h.add(cuff);
+  }
+  return g;
+}
+// how each tool lies on the wood: turned on its side, flat
+const TABLE_LAY = {
+  tear: [-Math.PI / 2, 0, 0], scissors: [-Math.PI / 2, 0, 0.3], saw: [-Math.PI / 2, 0, 0], jigsaw: [-Math.PI / 2, 0, 0], chainsaw: [-Math.PI / 2, 0, 0],
+  axe: [-Math.PI / 2, 0, -0.5], gun: [0, Math.PI / 2, Math.PI / 2], shotgun: [0, Math.PI / 2, Math.PI / 2], dynamite: [0, 0, Math.PI / 2],
+};
+const OV = { ok: null, el: null, cv: null, r: null, scene: null, cam: null, mode: 'off', items: {}, hits: [], raf: 0, t: 0, last: 0, ray: new THREE.Raycaster(), label: null, sel: null, ring: null, amb: null };
+function ovEnv(r) { // a soft studio light for the metal, made with this renderer
+  const pm = new THREE.PMREMGenerator(r), es = new THREE.Scene();
+  es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 16, 12), new THREE.MeshBasicMaterial({ color: 0x3a3230, side: THREE.BackSide })));
+  for (const [x, y, z, s, c] of [[0, 8, 0, 6, 0xffffff], [-7, 3, 4, 3, 0xffe2c4], [7, 4, -3, 3, 0xc4d8ff]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(s, s), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); es.add(m); }
+  const env = pm.fromScene(es, 0.04).texture; pm.dispose(); return env;
+}
+function ovInit() {
+  if (OV.ok !== null) return OV.ok;
+  try {
+    const el = document.createElement('div'); el.id = 'wpnTable';
+    el.style.cssText = 'position:absolute;left:8px;right:8px;top:8px;height:206px;z-index:5;display:none;border-radius:18px;overflow:hidden;background:radial-gradient(120% 140% at 50% 0%,#2b2321 0%,#120d0c 70%);box-shadow:0 6px 22px rgba(0,0,0,.45);touch-action:none';
+    const cv = document.createElement('canvas'); cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
+    const label = document.createElement('div'); label.style.cssText = 'position:absolute;left:0;right:0;bottom:8px;text-align:center;font:800 13px/1.2 system-ui,sans-serif;letter-spacing:.04em;color:#f3e7e7;text-shadow:0 1px 6px #000;pointer-events:none';
+    const hint = document.createElement('div'); hint.textContent = 'Waffe vom Tisch nehmen'; hint.style.cssText = 'position:absolute;left:12px;top:9px;font:700 10.5px/1 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,220,220,.55);pointer-events:none';
+    el.append(cv, label, hint); stageEl.appendChild(el); OV.css0 = el.style.cssText; OV.hint = hint;
+    const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true }); r.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+    r.outputEncoding = THREE.sRGBEncoding; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.shadowMap.enabled = true;
+    const scene = new THREE.Scene(), env = ovEnv(r), cam = new THREE.PerspectiveCamera(30, 2, 0.1, 50);
+    scene.add(new THREE.HemisphereLight(0xfff1e6, 0x2a1c18, 0.55));
+    const key = new THREE.DirectionalLight(0xfff0e0, 1.25); key.position.set(-2.5, 6, 3); key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
+    Object.assign(key.shadow.camera, { left: -4, right: 4, top: 3, bottom: -3, near: 1, far: 15 }); scene.add(key);
+    // the table: planks, a dark edge, heavy legs
+    const wood = canvasTex(512, 256, (c) => {
+      c.fillStyle = '#6b4022'; c.fillRect(0, 0, 512, 256);
+      for (let p = 0; p < 5; p++) { const y = p * 51; c.fillStyle = `hsl(25,${38 + p % 2 * 6}%,${24 + (p * 7) % 5}%)`; c.fillRect(0, y + 1, 512, 49);
+        for (let i = 0; i < 26; i++) { c.strokeStyle = `rgba(30,14,6,${0.12 + Math.random() * 0.2})`; c.lineWidth = 1; c.beginPath(); const yy = y + 4 + Math.random() * 42; c.moveTo(0, yy); c.bezierCurveTo(170, yy + rand(-4, 4), 340, yy + rand(-4, 4), 512, yy + rand(-3, 3)); c.stroke(); }
+        c.fillStyle = 'rgba(15,6,2,.6)'; c.fillRect(0, y, 512, 1.5); }
+      for (let i = 0; i < 14; i++) { c.fillStyle = `rgba(70,4,8,${0.25 + Math.random() * 0.35})`; c.beginPath(); c.ellipse(Math.random() * 512, Math.random() * 256, rand(3, 22), rand(2, 9), rand(0, 3), 0, TAU); c.fill(); } // old stains
+    });
+    wood.encoding = THREE.sRGBEncoding; wood.anisotropy = 4;
+    const topMat = new THREE.MeshStandardMaterial({ map: wood, roughness: 0.72, envMap: env, envMapIntensity: 0.35 });
+    const table = new THREE.Group(); scene.add(table);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.16, 2.6), [new THREE.MeshStandardMaterial({ color: 0x3a2112, roughness: 0.7 }), new THREE.MeshStandardMaterial({ color: 0x3a2112, roughness: 0.7 }), topMat, topMat, new THREE.MeshStandardMaterial({ color: 0x4a2a16, roughness: 0.7 }), new THREE.MeshStandardMaterial({ color: 0x4a2a16, roughness: 0.7 })]);
+    top.position.y = -0.08; top.receiveShadow = true; table.add(top);
+    for (const [x, z] of [[-2.6, -1.0], [2.6, -1.0], [-2.6, 1.0], [2.6, 1.0]]) { const l = wBox(0.18, 2.2, 0.18, new THREE.MeshStandardMaterial({ color: 0x3a2112, roughness: 0.75 })); l.position.set(x, -1.26, z); table.add(l); }
+    // the tools, laid out in two rows
+    const matCache = new Map(), remat = (m) => { if (Array.isArray(m)) return m.map(remat); if (!matCache.has(m)) { const c = m.clone(); if ('envMap' in c) { c.envMap = env; } matCache.set(m, c); } return matCache.get(m); };
+    const slots = WPN_ORDER.map((k, i) => i < 5 ? [-2.1 + i * 1.05, -0.5] : [-1.575 + (i - 5) * 1.05, 0.62]);
+    WPN_ORDER.forEach((k, i) => {
+      const model = k === 'tear' ? mkHandsTool() : k === 'scissors' ? mkScissorsTool() : WPN[k].make();
+      model.traverse(o => { if (o.isMesh) { o.material = remat(o.material); o.castShadow = true; } });
+      const lay = new THREE.Group(); lay.add(model); model.rotation.set(...TABLE_LAY[k]);
+      const box = new THREE.Box3().setFromObject(lay), size = box.getSize(V3()), ctr = box.getCenter(V3());
+      const s = Math.min(0.88 / size.x, 0.62 / size.z, 0.5 / Math.max(0.01, size.y));
+      model.position.sub(ctr); const hold = new THREE.Group(); hold.add(lay); lay.scale.setScalar(s); lay.position.y = size.y * s / 2 + 0.005;
+      const [x, z] = slots[i]; hold.position.set(x, 0, z); scene.add(hold);
+      const hit = new THREE.Mesh(new THREE.BoxGeometry(1, 0.5, 0.95), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })); hit.position.set(x, 0.2, z); hit.userData.k = k; scene.add(hit);
+      OV.items[k] = { hold, lay, model, home: V3(x, 0, z), lift: 0 }; OV.hits.push(hit);
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 40), new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.75, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.004; scene.add(ring);
+    Object.assign(OV, { el, cv, r, scene, cam, env, label, ring, table, key, matCache: remat });
+    const pick = (e) => {
+      e.stopPropagation(); e.preventDefault();
+      const rc = cv.getBoundingClientRect(), x = ((e.clientX - rc.left) / rc.width) * 2 - 1, y = -((e.clientY - rc.top) / rc.height) * 2 + 1;
+      OV.ray.setFromCamera({ x, y }, cam); const h = OV.ray.intersectObjects(OV.hits, false)[0];
+      if (h) ovTap(h.object.userData.k);
+    };
+    el.addEventListener('pointerdown', pick);
+    for (const ev of ['pointerup', 'pointermove', 'click']) el.addEventListener(ev, e => e.stopPropagation());
+    OV.ok = true;
+  } catch (e) { console.warn('table', e); OV.ok = false; }
+  return OV.ok;
+}
+function ovTap(k) {
+  if (OV.mode === 'pick') { wpnSel = k; try { localStorage.setItem('bp.weapon', k); } catch (er) { } SND.goreClick && SND.goreClick(); OV.items[k].lift = 1.4; }
+  else if (OV.mode === 'ambush') ambushTap(k);
+}
+function ovSize() {
+  const w = OV.cv.clientWidth, h = OV.cv.clientHeight; if (!w || !h) return;
+  if (OV.sw !== w || OV.sh !== h) { OV.sw = w; OV.sh = h; OV.r.setSize(w, h, false); OV.cam.aspect = w / h; OV.cam.updateProjectionMatrix(); }
+}
+function ovLoop(now) {
+  OV.raf = 0; if (OV.mode === 'off') return;
+  const dt = Math.min(0.05, Math.max(0, (now - (OV.last || now)) / 1000)); OV.last = now; OV.t += dt;
+  ovSize();
+  if (OV.mode === 'pick') {
+    const w = OV.sw / Math.max(1, OV.sh), back = w < 1.9 ? 1.25 : 1; // pull back on narrow screens
+    OV.cam.fov = 30; OV.cam.position.set(0, 4.3 * back, 3.0 * back); OV.cam.lookAt(0, 0, 0.12); OV.cam.updateProjectionMatrix();
+    for (const k of WPN_ORDER) { const it = OV.items[k], on = k === wpnSel; it.lift = Math.max(0, it.lift - dt * 3);
+      const y = on ? 0.14 + Math.sin(OV.t * 3) * 0.025 + it.lift * 0.12 : 0; it.hold.position.y += (y - it.hold.position.y) * Math.min(1, dt * 12);
+      it.hold.rotation.y += ((on ? Math.sin(OV.t * 1.6) * 0.12 : 0) - it.hold.rotation.y) * Math.min(1, dt * 8); }
+    const sel = OV.items[wpnSel]; if (sel) { OV.ring.visible = true; OV.ring.position.x = sel.home.x; OV.ring.position.z = sel.home.z; OV.ring.material.opacity = 0.55 + 0.2 * Math.sin(OV.t * 5); }
+    const nm = WPN_LABEL(wpnSel)[1]; if (OV.label.textContent !== nm) OV.label.textContent = nm;
+  } else if (OV.mode === 'ambush') ambushUpdate(dt);
+  OV.r.render(OV.scene, OV.cam);
+  OV.raf = requestAnimationFrame(ovLoop);
+}
+function ovRun() { if (!OV.raf) { OV.last = 0; OV.raf = requestAnimationFrame(ovLoop); } }
+function ovReset() { // every tool back in its place, nothing held
+  for (const k of WPN_ORDER) { const it = OV.items[k]; if (it.hold.parent !== OV.scene) OV.scene.attach(it.hold); it.hold.position.copy(it.home); it.hold.rotation.set(0, 0, 0); it.hold.scale.setScalar(1); it.hold.visible = true; }
+}
+// the picker: same rules as the old strip, shown while choosing a block to cut
+function tableTick() {
+  if (OV.mode === 'ambush') return true;
+  if (!ovInit()) return false;
+  const show = !!(BLUT.weapons && G.cut && G.cut.mode !== 'anim' && !G.rescue && G.mode === 'play');
+  if (show && OV.mode !== 'pick') { ovReset(); OV.mode = 'pick'; OV.el.style.cssText = OV.css0; OV.el.style.display = 'block'; OV.hint.textContent = 'Waffe vom Tisch nehmen'; OV.scene.background = null; ovRun(); }
+  if (!show && OV.mode === 'pick') { OV.mode = 'off'; OV.el.style.display = 'none'; }
+  wpnBar = OV.el; return true;
+}
+
+// ===== LEVEL 10: someone is waiting behind the table =====
+function mkFigureFace(col) {
+  return canvasTex(256, 256, (c) => {
+    c.fillStyle = col; c.fillRect(0, 0, 256, 256);
+    const g = c.createRadialGradient(128, 150, 20, 128, 140, 170); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.35)'); c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+    for (const sd of [-1, 1]) { // wide staring eyes, tiny pupils, brows driven down
+      const x = 128 + sd * 52, y = 104;
+      c.fillStyle = '#fbf3e8'; c.beginPath(); c.ellipse(x, y, 30, 24, 0, 0, TAU); c.fill();
+      c.strokeStyle = 'rgba(200,20,30,.7)'; c.lineWidth = 1.4; for (let i = 0; i < 6; i++) { c.beginPath(); c.moveTo(x + sd * 30 * Math.cos(i), y + 22 * Math.sin(i)); c.lineTo(x + sd * 12 * Math.cos(i), y + 8 * Math.sin(i)); c.stroke(); }
+      c.fillStyle = '#141010'; c.beginPath(); c.arc(x - sd * 4, y + 2, 6, 0, TAU); c.fill();
+      c.fillStyle = '#1a1412'; c.beginPath(); c.moveTo(x - sd * 38, y - 46); c.lineTo(x + sd * 36, y - 22); c.lineTo(x + sd * 34, y - 12); c.lineTo(x - sd * 38, y - 34); c.fill();
+    }
+    c.fillStyle = '#1b0a0a'; c.beginPath(); c.moveTo(58, 168); c.quadraticCurveTo(128, 232, 198, 168); c.quadraticCurveTo(128, 196, 58, 168); c.fill(); // a grin that goes too far
+    c.fillStyle = '#efe6d2'; for (let i = 0; i < 9; i++) { const x = 72 + i * 14; c.beginPath(); c.moveTo(x, 172 + Math.abs(i - 4) * -1.5); c.lineTo(x + 12, 172); c.lineTo(x + 6, 184 + (i % 2) * 3); c.fill(); }
+  });
+}
+function ambushBuild() {
+  const A = { fig: new THREE.Group(), halves: [], arm: null, hand: null };
+  const col = '#' + new THREE.Color(PALETTE[(Math.random() * PALETTE.length) | 0]).getHexString();
+  const face = mkFigureFace(col); face.encoding = THREE.sRGBEncoding;
+  const skin = new THREE.MeshStandardMaterial({ color: col, roughness: 0.55 }), meat = new THREE.MeshStandardMaterial({ map: GORE_RAW_TEX, roughness: 0.2 });
+  for (const sd of [-1, 1]) {
+    const f = face.clone(); f.needsUpdate = true; f.repeat.set(0.5, 1); f.offset.set(sd < 0 ? 0 : 0.5, 0);
+    const fm = new THREE.MeshStandardMaterial({ map: f, roughness: 0.5 });
+    const mats = sd < 0 ? [meat, skin, skin, skin, fm, skin] : [skin, meat, skin, skin, fm, skin];
+    const h = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.5, 0.95), mats); h.position.x = sd * 0.375; h.castShadow = true;
+    const pivot = new THREE.Group(); pivot.position.set(sd * 0.75, -0.75, 0); h.position.set(-sd * 0.375, 0.75, 0); pivot.add(h); A.fig.add(pivot); A.halves.push({ pivot, h, sd, v: V3(), spin: 0 });
+  }
+  const armMat = skin;
+  A.arm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 1, 10), armMat); A.fig.add(A.arm);
+  A.hand = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), armMat); A.fig.add(A.hand);
+  A.arm2 = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.6, 10), armMat); A.arm2.position.set(-0.86, -0.1, 0.1); A.arm2.rotation.z = -0.3; A.fig.add(A.arm2);
+  A.fig.position.set(0, -1.6, -1.75); OV.scene.add(A.fig);
+  const lamp = new THREE.SpotLight(0xffe6c8, 2.2, 12, 0.7, 0.5, 1.2); lamp.position.set(0, 4.5, 0.4); lamp.target.position.set(0, 0, -0.6); lamp.castShadow = true; OV.scene.add(lamp, lamp.target); A.lamp = lamp;
+  return A;
+}
+function ambushStart() {
+  if (!ovInit()) return;
+  ovReset(); if (OV.amb) ambushClear();
+  OV.amb = Object.assign(ambushBuild(), { t: 0, phase: 'enter', won: false, dead: false, window: BLUT.ambushTime || 1.5, fx: [] });
+  OV.mode = 'ambush'; OV.scene.background = new THREE.Color(0x070404); OV.key.intensity = 0.35; OV.ring.visible = false;
+  OV.el.style.cssText = 'position:absolute;inset:0;z-index:25;display:block;overflow:hidden;background:#070404;touch-action:none;border-radius:0';
+  OV.label.textContent = ''; OV.el.children[2].textContent = '';
+  if (!OV.txt) { OV.txt = document.createElement('div'); OV.txt.style.cssText = 'position:absolute;left:0;right:0;top:12%;text-align:center;font:900 24px/1.1 system-ui,sans-serif;letter-spacing:.03em;color:#ff2b2b;z-index:27;text-shadow:0 0 18px rgba(255,0,0,.55),0 2px 4px #000;pointer-events:none;opacity:0;transition:opacity .15s'; stageEl.appendChild(OV.txt);
+    OV.bar = document.createElement('div'); OV.bar.style.cssText = 'position:absolute;z-index:27;left:12%;right:12%;top:calc(12% + 40px);height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden;opacity:0;pointer-events:none'; OV.bar.innerHTML = '<div style="height:100%;width:100%;background:linear-gradient(90deg,#ff2020,#ff8a3a)"></div>'; stageEl.appendChild(OV.bar);
+    OV.black = document.createElement('div'); OV.black.style.cssText = 'position:absolute;inset:0;z-index:28;background:#000;opacity:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#e01818;font:900 40px/1 system-ui,sans-serif;letter-spacing:.06em'; stageEl.appendChild(OV.black); }
+  OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; OV.black.style.opacity = 0; OV.black.innerHTML = '';
+  goreCanvas(); GFX.cv.style.zIndex = '26';
+  G.paused = true; if (G.cut && G.cut.mode !== 'anim') exitCutMode();
+  SND.goreBoom && SND.goreBoom(0.35); SND.heartbeat && SND.heartbeat(1.6);
+  ovRun();
+}
+function ambushClear() {
+  const A = OV.amb; if (!A) return;
+  OV.scene.remove(A.fig, A.lamp, A.lamp.target); for (const f of A.fx) OV.scene.remove(f.m);
+  OV.amb = null;
+}
+function ambushEnd() { // back to the game
+  ambushClear(); OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; OV.black.style.opacity = 0; OV.mode = 'off'; OV.el.style.cssText = OV.css0; OV.el.style.display = 'none'; ovReset(); OV.key.intensity = 1.25; OV.scene.background = null;
+  if (GFX.cv) GFX.cv.style.zIndex = '2';
+  G.paused = false; last = performance.now();
+}
+function ambushTap(k) {
+  const A = OV.amb; if (!A || A.phase !== 'aim') return;
+  if (k !== 'axe') { const it = OV.items[k]; it.hold.position.y = 0.12; SND.goreClick && SND.goreClick(); return; } // wrong one, and it costs you time
+  A.phase = 'chop'; A.ct = 0; OV.txt.style.opacity = 0; OV.bar.style.opacity = 0;
+  const axe = OV.items.axe; A.axeFrom = axe.hold.position.clone(); A.axeRot = axe.hold.rotation.clone();
+}
+// blood in the little scene: simple drops that fall onto the table
+const OV_DROP_GEO = new THREE.SphereGeometry(1, 10, 8), OV_DROP_MAT = new THREE.MeshStandardMaterial({ color: 0x4a030a, roughness: 0.08, metalness: 0.15 });
+function ovBlood(A, pos, dir, n, sp, spread) {
+  for (let i = 0; i < n; i++) { const m = new THREE.Mesh(OV_DROP_GEO, OV_DROP_MAT); m.scale.setScalar(rand(0.012, 0.032)); m.position.copy(pos); OV.scene.add(m);
+    A.fx.push({ m, v: dir.clone().multiplyScalar(sp * rand(0.5, 1.2)).add(V3(rand(-1, 1), rand(-0.2, 1), rand(-1, 1)).multiplyScalar(spread)), rest: false }); }
+}
+function ambushUpdate(dt) {
+  const A = OV.amb; if (!A) return; A.t += dt;
+  const cam = OV.cam, gun = OV.items.gun, axe = OV.items.axe, fig = A.fig;
+  // where you sit: at the table, looking across it
+  if (!A.dead) { cam.fov = 46; cam.position.set(0, 1.75, 3.5); cam.lookAt(0, 0.6, -0.9); cam.updateProjectionMatrix(); }
+  const shoulder = fig.localToWorld(V3(0.8, 0.1, 0.2));
+  if (A.phase === 'enter') { // it rises up behind the table, too slowly, twitching
+    const k = clamp(A.t / 1.1); fig.position.y = lerp(-1.4, 0.55, smooth(k)) + (Math.random() - 0.5) * 0.02; fig.rotation.z = Math.sin(A.t * 23) * 0.015;
+    A.hand.position.set(0.86, -0.3, 0.1); if (k >= 1) { A.phase = 'grab'; A.pt = 0; SND.moan && G.pieces[0] && SND.moan(G.pieces[0], 0.6); }
+  }
+  if (A.phase === 'grab' || A.phase === 'aim' || A.phase === 'fire') {
+    A.pt = (A.pt || 0) + dt;
+    const aimAt = cam.position.clone(), handGrab = gun.home.clone().add(V3(0, 0.1, 0)), handAim = V3(0.32, 0.98, -0.95);
+    let hp;
+    if (A.phase === 'grab') {
+      const k = clamp(A.pt / 0.75);
+      if (k < 0.45) hp = fig.localToWorld(V3(0.86, -0.3, 0.1)).lerp(handGrab, smooth(k / 0.45));
+      else { hp = handGrab.clone().lerp(handAim, smooth((k - 0.45) / 0.55)); if (!A.held) { A.held = true; SND.goreClick && SND.goreClick(); } }
+      if (k >= 1) { A.phase = 'aim'; A.at = 0; OV.txt.textContent = 'SCHNAPP DIR DIE AXT!'; OV.txt.style.opacity = 1; OV.bar.style.opacity = 1; SND.goreClick && SND.goreClick(); }
+    } else hp = handAim.clone().add(V3((Math.random() - 0.5) * 0.008, (Math.random() - 0.5) * 0.008, 0));
+    A.hand.position.copy(fig.worldToLocal(hp.clone()));
+    const sh = shoulder.clone(), d = hp.clone().sub(sh), L = d.length(); // the arm stretches from the shoulder to the hand
+    A.arm.position.copy(fig.worldToLocal(sh.clone().addScaledVector(d, 0.5))); A.arm.scale.set(1, L, 1);
+    A.arm.quaternion.setFromUnitVectors(V3(0, 1, 0), d.clone().normalize());
+    if (A.held) { gun.hold.position.copy(hp); gun.hold.lookAt(aimAt); gun.lay.rotation.set(0, 0, 0); gun.model.rotation.set(0, 0, 0); gun.hold.scale.setScalar(1.6); }
+    if (A.phase === 'aim') {
+      A.at += dt; const left = 1 - A.at / A.window; OV.bar.firstChild.style.width = Math.max(0, left * 100) + '%';
+      if (A.at >= A.window) { A.phase = 'fire'; A.ft = 0; }
+    }
+  }
+  if (A.phase === 'fire') { // too slow
+    A.ft += dt;
+    if (!A.shot) {
+      A.shot = true; OV.txt.style.opacity = 0; OV.bar.style.opacity = 0;
+      gun.hold.updateMatrixWorld(true); const muz = gun.model.localToWorld(gun.model.userData.muzzle.clone());
+      const fl = new THREE.Sprite(new THREE.SpriteMaterial({ map: GORE_GLOW_TEX, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); fl.position.copy(muz); fl.scale.setScalar(1.4); OV.scene.add(fl); A.fx.push({ m: fl, glow: 0.09 });
+      SND.goreShot && SND.goreShot(2.3); GFX.flash = 1; GFX.white = 0.85; goreSplatScreen(9, 1.6); goreUiSplat(8); A.dead = true; A.dt0 = 0;
+    }
+  }
+  if (A.dead) { // you go down: the view tips over and darkens
+    A.dt0 += dt; const k = clamp(A.dt0 / 1.6);
+    cam.position.set(lerp(0, -0.6, smooth(k)), lerp(1.75, 0.35, smooth(k)), 3.5); cam.lookAt(0, lerp(0.6, 0.9, k), -0.9); cam.rotateZ(lerp(0, 1.25, smooth(k)));
+    OV.black.style.opacity = String(clamp((A.dt0 - 0.9) / 1.2));
+    if (A.dt0 > 1.5 && !A.told) { A.told = true; OV.black.innerHTML = '<div>DU BIST TOT</div><div style="font:700 14px/1.3 system-ui,sans-serif;letter-spacing:.08em;color:#c9b4b4">ZURÜCK ZU LEVEL 1</div>'; SND.heartbeat && SND.heartbeat(0.6); }
+    if (A.dt0 > 4.2 && !A.reset) { A.reset = true; ambushDeathReset(); }
+  }
+  if (A.phase === 'chop') { // the axe comes up off the table and down through it
+    A.ct += dt; const k = A.ct;
+    if (k < 0.22) { const e = smooth(k / 0.22); axe.hold.position.lerpVectors(A.axeFrom, V3(0.45, 1.55, 1.1), e); axe.hold.rotation.set(lerp(0, 1.2, e), 0, lerp(0, -0.4, e)); }
+    else if (k < 0.34) { const e = easeIn((k - 0.22) / 0.12); axe.hold.position.lerpVectors(V3(0.45, 1.55, 1.1), V3(0.05, 0.98, -1.3), e); axe.hold.rotation.set(lerp(1.2, -1.1, e), 0, lerp(-0.4, 0, e)); }
+    else if (!A.hit) {
+      A.hit = true; A.phase = 'split'; A.st = 0;
+      SND.goreChop && SND.goreChop(1.6); SND.crunch && SND.crunch(1.2); SND.goreGush && SND.goreGush(1.2);
+      GFX.flash = 0.7; GFX.shake = 1.5; goreSplatScreen(5, 1.3); goreUiSplat(4);
+      ovBlood(A, V3(0, 0.98, -1.3), V3(0, 0.6, 1).normalize(), 40, 3, 1.2);
+      for (const hv of A.halves) { hv.v.set(hv.sd * rand(0.6, 1), 0, 0); hv.spin = hv.sd * rand(1.6, 2.2); }
+      gun.hold.visible = true; A.held = false; A.drop = V3(0, 0, 0);
+      goreCount(1.8);
+    }
+  }
+  if (A.phase === 'split') { // it comes apart down the middle and falls away to both sides
+    A.st += dt; const k = A.st;
+    for (const hv of A.halves) { hv.pivot.rotation.z = -hv.sd * Math.min(1.45, k * k * Math.abs(hv.spin) * 1.4); hv.pivot.position.x = hv.sd * (0.75 + Math.min(0.4, k * 0.5)); }
+    A.arm.visible = k < 0.05; A.hand.visible = k < 0.05; A.arm2.rotation.z = -0.3 - k;
+    if (k < 1.6 && Math.random() < dt * 30) ovBlood(A, V3(rand(-0.15, 0.15), 0.6 + rand(0, 0.7), -1.55), V3(rand(-0.5, 0.5), 1, 0.4).normalize(), 3, 2.2, 0.5);
+    if (gun.hold.position.y > 0.05) { A.drop.y -= 9 * dt; gun.hold.position.addScaledVector(A.drop, dt); if (gun.hold.position.y < 0.05) gun.hold.position.y = 0.05; }
+    if (k > 0.5 && !A.won) { A.won = true; OV.txt.textContent = 'ÜBERLEBT'; OV.txt.style.color = '#f3e7e7'; OV.txt.style.opacity = 1; }
+    if (k > 3) { OV.txt.style.color = '#ff2b2b'; ambushEnd(); return; }
+  }
+  for (let i = A.fx.length - 1; i >= 0; i--) { const f = A.fx[i];
+    if (f.glow != null) { f.glow -= dt; f.m.material.opacity = Math.max(0, f.glow / 0.09); if (f.glow <= 0) { OV.scene.remove(f.m); A.fx.splice(i, 1); } continue; }
+    if (!f.rest) { f.v.y -= 9.5 * dt; f.m.position.addScaledVector(f.v, dt); if (f.m.position.y < 0.01 && Math.abs(f.m.position.x) < 2.9 && Math.abs(f.m.position.z) < 1.3) { f.m.position.y = 0.01; f.rest = true; f.m.scale.set(f.m.scale.x * rand(1.8, 3), f.m.scale.x * 0.12, f.m.scale.x * rand(1.8, 3)); } else if (f.m.position.y < -3) { OV.scene.remove(f.m); A.fx.splice(i, 1); } }
+  }
+  goreDrawScreen(dt);
+  if (GFX.shake > 0.01) { cam.position.add(V3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(0.03 * GFX.shake)); GFX.shake *= Math.exp(-dt * 6); }
+}
+// shot dead: all progress is gone and it starts again from level 1
+function ambushDeathReset() {
+  try { for (const k of ['bp.level', 'bp.tower', 'bp.clear', 'bp.clock', 'bp.bin', 'bp.stains', 'bp.sci']) localStorage.removeItem(k); } catch (e) { }
+  const go = () => { try { location.reload(); } catch (e) { } };
+  try { if (clearDb) { clearDb.close(); clearDb = null; } const req = indexedDB.deleteDatabase('bp.clears'); req.onsuccess = req.onerror = req.onblocked = go; setTimeout(go, 1500); } catch (e) { go(); }
+}
+// on level 10 it waits for a few quiet seconds of play, then it comes
+const AMB = { level: 0, t: 0, done: false };
+function ambushTick(dt) {
+  if (!BLUT.ambush || G.rescue || OV.mode === 'ambush') return;
+  const lvl = location.hash === '#ueberfall' ? G.level : (BLUT.ambushLevel || 10);
+  if (G.mode === 'intro' || G.mode === 'restart' || G.level !== AMB.level) { AMB.level = G.level; AMB.t = 0; AMB.done = false; }
+  if (G.level !== lvl || G.mode !== 'play') return;
+  if (AMB.done || G.cut || G.hold || G.dropping) return;
+  AMB.t += dt; if (AMB.t > 3.5) { AMB.done = true; ambushStart(); }
+}
 function goreTick(rdt, dt) {
   try {
     GFX.shake *= Math.exp(-rdt * 6); if (GFX.shake < 0.003) GFX.shake = 0;
-    wpnBarTick(); wpnGuard(); goreTrail(); goreFlies(dt); goreBinOoze(dt); goreOrgansUpdate(dt); goreUltraTick(rdt, dt); goreUltra2Tick(rdt, dt); GFX.rdt = rdt; goreDrawScreen(rdt);
+    wpnBarTick(); wpnGuard(); ambushTick(rdt); goreTrail(); goreFlies(dt); goreBinOoze(dt); goreOrgansUpdate(dt); goreUltraTick(rdt, dt); goreUltra2Tick(rdt, dt); GFX.rdt = rdt; goreDrawScreen(rdt);
   } catch (e) { if (!GFX.err) { GFX.err = 1; console.warn('gore', e); } }
 }
 await yieldScene();
