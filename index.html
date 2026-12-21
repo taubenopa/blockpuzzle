@@ -1142,6 +1142,7 @@ const BLUT = {
   weapons: true,      // Waffen-Leiste: Hände, Schere, Säge, Stichsäge, Kettensäge, Axt, Pistole, Schrotflinte, Dynamit
   unlimitedCuts: true,// so oft zerstören wie man will
   minCuts: 3,         // auch in Leveln ohne Schnitte kann man Blöcke zerstören
+  resetOnStart: true, // bei jedem Neustart vom Spiel sind Blutflecken und Blut im Mülleimer wieder weg
 };
 const PALETTE = ['#ff5a48', '#ff9a2e', '#ffcd30', '#a2d83a', '#3fc868', '#1dbfae', '#36b2f2', '#4a78ff', '#7c66f2', '#bb68f0', '#ff5cad', '#d9365f'];
 const SLAB = { depth: 0.22, bevel: 0.05, y: 0.07 };
@@ -8898,6 +8899,10 @@ function boot(checkpoint) {
     clearClock = checkpoint.clock; tower = checkpoint.tower; L = checkpoint.frontier;
   }
   G.frontier = L; G.clock = Math.max(clearClock, loadClock(L));
+  if (BLUT.resetOnStart) { // fresh start: no dried blood on the board, no old blood in the bin
+    try { localStorage.removeItem('bp.stains'); localStorage.removeItem('bp.sci'); } catch (e) { }
+    if (bin) bin.sludgeDates = [];
+  }
   loadBin(bin); loadTower(tower); loadStains(); loadSmears();
   setupLevel(L); binLevelStart();
   queueMeat(PALETTE.map((_, i) => i)); // and the rest, slowly, while nothing is happening
