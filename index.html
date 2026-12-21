@@ -8204,6 +8204,13 @@ const SND = (() => {
     },
     goreFuse() { if (!ready()) return; const t = now(); noise(t, 0.005, 0.12, 0.06, 'highpass', 5000, 7000, 0.7, { wet: 0.02 }); },
     goreClick() { if (!ready()) return; const t = now(); tone('square', 1800, 1100, t, 0.0005, 0.025, 0.08); noise(t, 0.0003, 0.025, 0.18, 'highpass', 3000, 2000, 1); noise(t + 0.12, 0.0003, 0.03, 0.2, 'highpass', 2600, 1800, 1); },
+    goreBabble(p, ch, k = 0.5) { // one squeaky syllable of chatter per typed letter, higher and faster the more scared
+      if (!ready()) return; const c = String(ch || '').toLowerCase(); if (!/[a-zäöüß]/.test(c)) return;
+      const t = now(), v = p ? voice(p) : 1, code = c.charCodeAt(0), vowel = 'aeiouäöü'.includes(c);
+      const f = (560 + (code * 53) % 9 * 42) * v * (1 + 0.3 * k) * rand(0.93, 1.08);
+      tone('triangle', f * (vowel ? 1.18 : 1.32), f * (vowel ? 0.88 : 1.04), t, 0.004, vowel ? 0.075 : 0.042, (vowel ? 0.075 : 0.05) * (0.8 + 0.5 * k), { glide: 0.03, wet: 0.08 });
+      tone('sine', f * 2.02, f * 1.75, t, 0.003, 0.035, 0.022 * (0.6 + k), { wet: 0.05 });
+    },
     goreGush(k = 1) { // a fat wet splatter
       if (!ready()) return; const t = now();
       tone('sine', 95, 40, t, 0.002, 0.3, 0.45 * k, { wet: 0.2 });
@@ -9019,7 +9026,7 @@ function goreTimeScale(rdt) {
   return lerp(0.22, 1, smooth(clamp((k - 0.35) / 0.65)));
 }
 function goreRender() {
-  const kc = goreKillCamApply(GFX.rdt || 0.016);
+  const kc = goreKillCamApply(GFX.rdt || 0.016) || goreNoticeCam();
   if (GFX.shake > 0.003) {
     const o = GFX.off.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(0.09 * GFX.shake);
     camera.position.add(o); renderer.render(scene, camera); camera.position.sub(o);
@@ -10061,6 +10068,8 @@ function ovLoop(now) {
     const sel = OV.items[wpnSel]; if (sel) { OV.ring.visible = true; OV.ring.position.x = sel.home.x; OV.ring.position.z = sel.home.z; OV.ring.material.opacity = 0.55 + 0.2 * Math.sin(OV.t * 5); }
     const nm = WPN_LABEL(wpnSel)[1]; if (OV.label.textContent !== nm) OV.label.textContent = nm;
   } else if (OV.mode === 'ambush') ambushUpdate(dt);
+  else if (OV.mode === 'notice') { ambushNotice(dt); OV.raf = requestAnimationFrame(ovLoop); return; }
+  if (OV.mode === 'off') return;
   OV.r.render(OV.scene, OV.cam);
   OV.raf = requestAnimationFrame(ovLoop);
 }
@@ -10070,7 +10079,7 @@ function ovReset() { // every tool back in its place, nothing held
 }
 // the picker: same rules as the old strip, shown while choosing a block to cut
 function tableTick() {
-  if (OV.mode === 'ambush') return true;
+  if (OV.mode === 'ambush' || OV.mode === 'notice') return true;
   if (!ovInit()) return false;
   const show = !!(BLUT.weapons && G.cut && G.cut.mode !== 'anim' && !G.rescue && G.mode === 'play');
   if (show && OV.mode !== 'pick') { ovReset(); OV.mode = 'pick'; OV.el.style.cssText = OV.css0; OV.el.style.display = 'block'; OV.hint.textContent = 'Waffe vom Tisch nehmen'; OV.scene.background = null; ovRun(); }
@@ -10078,145 +10087,215 @@ function tableTick() {
   wpnBar = OV.el; return true;
 }
 
-// ===== LEVEL 10: someone is waiting behind the table =====
+// ===== LEVEL 10: one of the blocks works out what this game is =====
+MOODS.terror = { eyes: 'wide', brows: 'worry', mouth: 'wavyOpen', blush: 0, pale: 0.6, tears: 1, sweat: 1, pupil: 0.42 };
+MOODS.terrorBeg = { ...MOODS.beg, pale: 0.55, tears: 1, sweat: 1, pupil: 0.5 };
+// what it says, line by line: [text, pause after, how panicked]
+const AMB_LINES_NOTICE = [['…hm?', 0.9, 0.2], ['Warte mal…', 0.8, 0.35], ['Wieso ist hier überall Blut?', 0.9, 0.55], ['Wo sind die anderen?!', 0.7, 0.75], ['Nein… nein nein nein…', 0.6, 0.9], ['DU warst das!', 0.5, 1], ['Bleib weg von mir!!', 0.4, 1]];
+const AMB_LINES_TABLE = [['…', 0.3, 1], ['ES TUT MIR LEID!!', 0.2, 1]];
+// a speech bubble over the play area, typed out a letter at a time with chatter for each one
+function ambBubble() {
+  if (!OV.bub) {
+    const b = document.createElement('div'); b.style.cssText = 'position:absolute;z-index:27;left:0;top:0;max-width:72%;padding:9px 13px;border-radius:16px;background:#fff;color:#1d1412;font:800 15px/1.25 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.3);transform:translate(-50%,-100%);pointer-events:none;display:none;white-space:pre-wrap';
+    const tail = document.createElement('div'); tail.style.cssText = 'position:absolute;left:50%;bottom:-8px;width:16px;height:16px;background:#fff;transform:translateX(-50%) rotate(45deg);border-radius:3px';
+    const txt = document.createElement('span'); b.append(tail, txt); stageEl.appendChild(b); OV.bub = b; OV.bubTxt = txt;
+  }
+  return OV.bub;
+}
+function ambSayStart(S, lines, p) { S.lines = lines; S.li = 0; S.ci = 0; S.ct = 0; S.wait = 0; S.p = p; S.done = false; ambBubble().style.display = 'none'; }
+function ambSayUpdate(S, dt, x, y) { // returns true when every line has been said
+  const b = ambBubble();
+  if (S.done) { b.style.display = 'none'; return true; }
+  const [text, pause, panic] = S.lines[S.li];
+  b.style.display = 'block'; b.style.left = x + 'px'; b.style.top = y + 'px';
+  b.style.transform = `translate(-50%,-100%) translate(${(Math.random() - 0.5) * 4 * panic}px,${(Math.random() - 0.5) * 3 * panic}px)`; // it shakes with it
+  b.style.fontSize = (15 + panic * 4) + 'px'; b.style.color = panic > 0.95 ? '#9b0b10' : '#1d1412';
+  if (S.ci < text.length) {
+    S.ct += dt; const per = lerp(0.075, 0.04, panic);
+    while (S.ct >= per && S.ci < text.length) { S.ct -= per; const ch = text[S.ci++]; SND.goreBabble && SND.goreBabble(S.p, ch, panic); }
+    OV.bubTxt.textContent = text.slice(0, S.ci);
+  } else {
+    S.wait += dt;
+    if (S.wait >= pause + 0.35) { S.li++; S.ci = 0; S.ct = 0; S.wait = 0; if (S.li >= S.lines.length) { S.done = true; b.style.display = 'none'; return true; } }
+  }
+  return false;
+}
+function ambStagePos(v) { const s = screenOf(v), r = stageEl.getBoundingClientRect(); return [s.x - r.left, s.y - r.top]; }
+function ambOvPos(v) { const q = v.clone().project(OV.cam), r = OV.cv.getBoundingClientRect(), st = stageEl.getBoundingClientRect(); return [r.left - st.left + (q.x + 1) / 2 * r.width, r.top - st.top + (1 - q.y) / 2 * r.height]; }
+
+// the same block, standing behind the table: its own colour, its own face, wide with fear
 function mkFigureFace(col) {
   return canvasTex(256, 256, (c) => {
     c.fillStyle = col; c.fillRect(0, 0, 256, 256);
-    const g = c.createRadialGradient(128, 150, 20, 128, 140, 170); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.35)'); c.fillStyle = g; c.fillRect(0, 0, 256, 256);
-    for (const sd of [-1, 1]) { // wide staring eyes, tiny pupils, brows driven down
-      const x = 128 + sd * 52, y = 104;
-      c.fillStyle = '#fbf3e8'; c.beginPath(); c.ellipse(x, y, 30, 24, 0, 0, TAU); c.fill();
-      c.strokeStyle = 'rgba(200,20,30,.7)'; c.lineWidth = 1.4; for (let i = 0; i < 6; i++) { c.beginPath(); c.moveTo(x + sd * 30 * Math.cos(i), y + 22 * Math.sin(i)); c.lineTo(x + sd * 12 * Math.cos(i), y + 8 * Math.sin(i)); c.stroke(); }
-      c.fillStyle = '#141010'; c.beginPath(); c.arc(x - sd * 4, y + 2, 6, 0, TAU); c.fill();
-      c.fillStyle = '#1a1412'; c.beginPath(); c.moveTo(x - sd * 38, y - 46); c.lineTo(x + sd * 36, y - 22); c.lineTo(x + sd * 34, y - 12); c.lineTo(x - sd * 38, y - 34); c.fill();
-    }
-    c.fillStyle = '#1b0a0a'; c.beginPath(); c.moveTo(58, 168); c.quadraticCurveTo(128, 232, 198, 168); c.quadraticCurveTo(128, 196, 58, 168); c.fill(); // a grin that goes too far
-    c.fillStyle = '#efe6d2'; for (let i = 0; i < 9; i++) { const x = 72 + i * 14; c.beginPath(); c.moveTo(x, 172 + Math.abs(i - 4) * -1.5); c.lineTo(x + 12, 172); c.lineTo(x + 6, 184 + (i % 2) * 3); c.fill(); }
+    c.save(); c.translate(0, 0); drawFace(c, 'terror', false); c.restore();
+    for (const sd of [-1, 1]) { const x = 128 + sd * FACE.eyeX, y = FACE.eyeY + 32; c.fillStyle = '#1e1510'; c.beginPath(); c.arc(x + rand(-2, 2), y + 3, 7, 0, TAU); c.fill(); c.fillStyle = '#fff'; c.beginPath(); c.arc(x - 2, y, 2.2, 0, TAU); c.fill(); } // pinprick pupils
   });
 }
-function ambushBuild() {
+function ambushBuild(col) {
   const A = { fig: new THREE.Group(), halves: [], arm: null, hand: null };
-  const col = '#' + new THREE.Color(PALETTE[(Math.random() * PALETTE.length) | 0]).getHexString();
   const face = mkFigureFace(col); face.encoding = THREE.sRGBEncoding;
   const skin = new THREE.MeshStandardMaterial({ color: col, roughness: 0.55 }), meat = new THREE.MeshStandardMaterial({ map: GORE_RAW_TEX, roughness: 0.2 });
   for (const sd of [-1, 1]) {
     const f = face.clone(); f.needsUpdate = true; f.repeat.set(0.5, 1); f.offset.set(sd < 0 ? 0 : 0.5, 0);
     const fm = new THREE.MeshStandardMaterial({ map: f, roughness: 0.5 });
     const mats = sd < 0 ? [meat, skin, skin, skin, fm, skin] : [skin, meat, skin, skin, fm, skin];
-    const h = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.5, 0.95), mats); h.position.x = sd * 0.375; h.castShadow = true;
-    const pivot = new THREE.Group(); pivot.position.set(sd * 0.75, -0.75, 0); h.position.set(-sd * 0.375, 0.75, 0); pivot.add(h); A.fig.add(pivot); A.halves.push({ pivot, h, sd, v: V3(), spin: 0 });
+    const h = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.3, 0.95), mats); h.castShadow = true;
+    const pivot = new THREE.Group(); pivot.position.set(sd * 0.75, -0.65, 0); h.position.set(-sd * 0.375, 0.65, 0); pivot.add(h); A.fig.add(pivot); A.halves.push({ pivot, h, sd, spin: 0 });
   }
-  const armMat = skin;
-  A.arm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 1, 10), armMat); A.fig.add(A.arm);
-  A.hand = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), armMat); A.fig.add(A.hand);
-  A.arm2 = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.6, 10), armMat); A.arm2.position.set(-0.86, -0.1, 0.1); A.arm2.rotation.z = -0.3; A.fig.add(A.arm2);
-  A.fig.position.set(0, -1.6, -1.75); OV.scene.add(A.fig);
+  A.arm = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1, 10), skin); A.fig.add(A.arm);
+  A.hand = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), skin); A.fig.add(A.hand);
+  A.arm2 = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.55, 10), skin); A.arm2.position.set(-0.84, -0.05, 0.1); A.arm2.rotation.z = -0.4; A.fig.add(A.arm2);
+  A.fig.position.set(0, -1.4, -1.75); OV.scene.add(A.fig);
   const lamp = new THREE.SpotLight(0xffe6c8, 2.2, 12, 0.7, 0.5, 1.2); lamp.position.set(0, 4.5, 0.4); lamp.target.position.set(0, 0, -0.6); lamp.castShadow = true; OV.scene.add(lamp, lamp.target); A.lamp = lamp;
   return A;
 }
-function ambushStart() {
+// stage one, in the game itself: it hopped in like the others, and now it has noticed
+function ambushStart(p) {
   if (!ovInit()) return;
+  if (!p) p = G.pieces.filter(q => q.hasFace && !q.isPart && q.state === 'rack' && q.m)[0];
+  if (!p) return;
+  if (G.cut && G.cut.mode !== 'anim') exitCutMode();
   ovReset(); if (OV.amb) ambushClear();
-  OV.amb = Object.assign(ambushBuild(), { t: 0, phase: 'enter', won: false, dead: false, window: BLUT.ambushTime || 1.5, fx: [] });
+  if (!OV.block) { OV.block = document.createElement('div'); OV.block.style.cssText = 'position:absolute;inset:0;z-index:24;display:none'; for (const ev of ['pointerdown', 'pointerup', 'pointermove', 'click']) OV.block.addEventListener(ev, e => { e.stopPropagation(); e.preventDefault(); }); stageEl.appendChild(OV.block); }
+  OV.block.style.display = 'block'; // nothing can be touched while this plays
+  OV.amb = { p, t: 0, phase: 'notice', S: {}, fx: [], window: BLUT.ambushTime || 1.5, col: '#' + new THREE.Color(PALETTE[p.color]).getHexString() };
+  setMood(p, 'startle'); p.tmpUntil = 0; p.contort = 0.6; p.contortHold = G.time + 0.3; SND.gasp && SND.gasp(p);
+  ambSayStart(OV.amb.S, AMB_LINES_NOTICE, p);
+  OV.mode = 'notice'; ovRun();
+}
+function ambushToTable() { // a cut to black, then the table
+  const A = OV.amb;
+  Object.assign(A, ambushBuild(A.col), { t: 0, phase: 'enter' });
   OV.mode = 'ambush'; OV.scene.background = new THREE.Color(0x070404); OV.key.intensity = 0.35; OV.ring.visible = false;
   OV.el.style.cssText = 'position:absolute;inset:0;z-index:25;display:block;overflow:hidden;background:#070404;touch-action:none;border-radius:0';
-  OV.label.textContent = ''; OV.el.children[2].textContent = '';
-  if (!OV.txt) { OV.txt = document.createElement('div'); OV.txt.style.cssText = 'position:absolute;left:0;right:0;top:12%;text-align:center;font:900 24px/1.1 system-ui,sans-serif;letter-spacing:.03em;color:#ff2b2b;z-index:27;text-shadow:0 0 18px rgba(255,0,0,.55),0 2px 4px #000;pointer-events:none;opacity:0;transition:opacity .15s'; stageEl.appendChild(OV.txt);
-    OV.bar = document.createElement('div'); OV.bar.style.cssText = 'position:absolute;z-index:27;left:12%;right:12%;top:calc(12% + 40px);height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden;opacity:0;pointer-events:none'; OV.bar.innerHTML = '<div style="height:100%;width:100%;background:linear-gradient(90deg,#ff2020,#ff8a3a)"></div>'; stageEl.appendChild(OV.bar);
+  OV.label.textContent = ''; OV.hint.textContent = '';
+  if (!OV.txt) { OV.txt = document.createElement('div'); OV.txt.style.cssText = 'position:absolute;z-index:27;left:0;right:0;top:9%;text-align:center;font:900 24px/1.1 system-ui,sans-serif;letter-spacing:.03em;color:#ff2b2b;text-shadow:0 0 18px rgba(255,0,0,.55),0 2px 4px #000;pointer-events:none;opacity:0;transition:opacity .15s'; stageEl.appendChild(OV.txt);
+    OV.bar = document.createElement('div'); OV.bar.style.cssText = 'position:absolute;z-index:27;left:12%;right:12%;top:calc(9% + 36px);height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden;opacity:0;pointer-events:none'; OV.bar.innerHTML = '<div style="height:100%;width:100%;background:linear-gradient(90deg,#ff2020,#ff8a3a)"></div>'; stageEl.appendChild(OV.bar);
     OV.black = document.createElement('div'); OV.black.style.cssText = 'position:absolute;inset:0;z-index:28;background:#000;opacity:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#e01818;font:900 40px/1 system-ui,sans-serif;letter-spacing:.06em'; stageEl.appendChild(OV.black); }
-  OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; OV.black.style.opacity = 0; OV.black.innerHTML = '';
+  OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; OV.black.innerHTML = ''; OV.black.style.transition = 'none'; OV.black.style.opacity = 1;
+  requestAnimationFrame(() => { OV.black.style.transition = 'opacity .5s'; OV.black.style.opacity = 0; });
   goreCanvas(); GFX.cv.style.zIndex = '26';
-  G.paused = true; if (G.cut && G.cut.mode !== 'anim') exitCutMode();
-  SND.goreBoom && SND.goreBoom(0.35); SND.heartbeat && SND.heartbeat(1.6);
-  ovRun();
+  G.paused = true; OV.block.style.display = 'none';
+  SND.goreBoom && SND.goreBoom(0.3);
 }
 function ambushClear() {
   const A = OV.amb; if (!A) return;
-  OV.scene.remove(A.fig, A.lamp, A.lamp.target); for (const f of A.fx) OV.scene.remove(f.m);
+  if (A.fig) OV.scene.remove(A.fig, A.lamp, A.lamp.target); for (const f of A.fx || []) OV.scene.remove(f.m);
+  if (OV.bub) OV.bub.style.display = 'none';
   OV.amb = null;
 }
-function ambushEnd() { // back to the game
+function ambushEnd() { // back to the game; the block it was lies there dead
+  const p = OV.amb && OV.amb.p;
   ambushClear(); OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; OV.black.style.opacity = 0; OV.mode = 'off'; OV.el.style.cssText = OV.css0; OV.el.style.display = 'none'; ovReset(); OV.key.intensity = 1.25; OV.scene.background = null;
-  if (GFX.cv) GFX.cv.style.zIndex = '2';
+  if (GFX.cv) GFX.cv.style.zIndex = '2'; if (OV.block) OV.block.style.display = 'none';
   G.paused = false; last = performance.now();
+  if (p && p.m) { const d = DYING.find(x => x.q === p) || (DYING.push({ q: p, t: 0, stage: -1, next: 0 }), DYING[DYING.length - 1]); d.t = 31; const w = p.m.root.getWorldPosition(V3()); juiceBurst(w, p.color, 14, 1.2, 0.09); for (let i = 0; i < 6; i++) juiceDrop(w.clone().add(V3(rand(-0.4, 0.4), 0.1, rand(-0.4, 0.4))), p.color, V3(0, -0.5, 0), rand(0.08, 0.12)); }
 }
 function ambushTap(k) {
   const A = OV.amb; if (!A || A.phase !== 'aim') return;
-  if (k !== 'axe') { const it = OV.items[k]; it.hold.position.y = 0.12; SND.goreClick && SND.goreClick(); return; } // wrong one, and it costs you time
-  A.phase = 'chop'; A.ct = 0; OV.txt.style.opacity = 0; OV.bar.style.opacity = 0;
-  const axe = OV.items.axe; A.axeFrom = axe.hold.position.clone(); A.axeRot = axe.hold.rotation.clone();
+  if (k !== 'axe') { const it = OV.items[k]; it.hold.position.y = 0.12; SND.goreClick && SND.goreClick(); return; } // wrong one: the clock keeps running
+  A.phase = 'chop'; A.ct = 0; OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; if (OV.bub) OV.bub.style.display = 'none';
+  const axe = OV.items.axe; A.axeFrom = axe.hold.position.clone();
 }
-// blood in the little scene: simple drops that fall onto the table
 const OV_DROP_GEO = new THREE.SphereGeometry(1, 10, 8), OV_DROP_MAT = new THREE.MeshStandardMaterial({ color: 0x4a030a, roughness: 0.08, metalness: 0.15 });
 function ovBlood(A, pos, dir, n, sp, spread) {
   for (let i = 0; i < n; i++) { const m = new THREE.Mesh(OV_DROP_GEO, OV_DROP_MAT); m.scale.setScalar(rand(0.012, 0.032)); m.position.copy(pos); OV.scene.add(m);
     A.fx.push({ m, v: dir.clone().multiplyScalar(sp * rand(0.5, 1.2)).add(V3(rand(-1, 1), rand(-0.2, 1), rand(-1, 1)).multiplyScalar(spread)), rest: false }); }
 }
+// while it talks, the view slowly closes in on it
+function goreNoticeCam() {
+  const A = OV.amb; if (OV.mode !== 'notice' || !A || !A.p.m || !A.p.m.root) return false;
+  KCAM.pos.copy(camera.position); KCAM.q.copy(camera.quaternion);
+  const tgt = A.p.m.root.getWorldPosition(V3()), k = smooth(clamp(A.t / 8)) * 0.58;
+  const fwd = V3(0, 0, -1).applyQuaternion(camera.quaternion), dist = camera.position.distanceTo(tgt), look = camera.position.clone().addScaledVector(fwd, dist);
+  camera.position.lerpVectors(camera.position, tgt, k);
+  camera.lookAt(look.lerp(tgt, Math.min(1, k * 1.7)));
+  return true;
+}
+function ambushNotice(dt) { // still in the game: it trembles in its spot and talks
+  const A = OV.amb, p = A.p; A.t += dt;
+  if (!p.m || !p.m.root) { ambushToTable(); return; }
+  const panic = A.S.lines ? A.S.lines[Math.min(A.S.li, A.S.lines.length - 1)][2] : 0;
+  if (A.t > 0.7) { setMood(p, panic > 0.7 ? 'terrorBeg' : 'terror'); p.tmpUntil = 0; }
+  p.contort = Math.max(p.contort || 0, 0.15 + panic * 0.5 * Math.random()); p.contortHold = G.time + 0.05;
+  if (panic > 0.5 && Math.random() < dt * (0.4 + panic)) SND.whimper && SND.whimper(p, 0.5 + panic * 0.5);
+  if (panic > 0.85 && Math.random() < dt * 0.6) SND.sob && SND.sob(p, 0.7);
+  const [x, y] = ambStagePos(p.m.root.getWorldPosition(V3()).add(V3(0, 0.55, 0)));
+  if (A.t > 1.1 && ambSayUpdate(A.S, dt, x, y - 10)) { A.out = (A.out || 0) + dt; if (A.out > 0.35) { SND.yelp && SND.yelp(p, 2); ambushToTable(); } } // and it bolts
+}
 function ambushUpdate(dt) {
   const A = OV.amb; if (!A) return; A.t += dt;
   const cam = OV.cam, gun = OV.items.gun, axe = OV.items.axe, fig = A.fig;
-  // where you sit: at the table, looking across it
   if (!A.dead) { cam.fov = 46; cam.position.set(0, 1.75, 3.5); cam.lookAt(0, 0.6, -0.9); cam.updateProjectionMatrix(); }
   const shoulder = fig.localToWorld(V3(0.8, 0.1, 0.2));
-  if (A.phase === 'enter') { // it rises up behind the table, too slowly, twitching
-    const k = clamp(A.t / 1.1); fig.position.y = lerp(-1.4, 0.55, smooth(k)) + (Math.random() - 0.5) * 0.02; fig.rotation.z = Math.sin(A.t * 23) * 0.015;
-    A.hand.position.set(0.86, -0.3, 0.1); if (k >= 1) { A.phase = 'grab'; A.pt = 0; SND.moan && G.pieces[0] && SND.moan(G.pieces[0], 0.6); }
+  const tremble = A.phase === 'split' || A.dead ? 0 : 1;
+  if (tremble) { fig.rotation.z = Math.sin(A.t * 31) * 0.02 + Math.sin(A.t * 7) * 0.01; fig.position.x = Math.sin(A.t * 43) * 0.012; }
+  if (A.phase === 'enter') { // scrambles up from behind the table, looking everywhere
+    const k = clamp(A.t / 0.7); fig.position.y = lerp(-1.4, 0.5, easeOut(k)); fig.rotation.y = Math.sin(A.t * 9) * 0.25 * (1 - k * 0.6);
+    A.hand.position.set(0.84, -0.3, 0.1);
+    if (A.t > 1.2) { A.phase = 'see'; A.pt = 0; fig.rotation.y = 0; ambSayStart(A.S, [AMB_LINES_TABLE[0]], A.p); SND.gasp && SND.gasp(A.p); }
+  }
+  if (A.phase === 'see') { // it notices the gun lying there
+    A.pt += dt; fig.rotation.x = Math.min(0.25, A.pt * 0.6);
+    const [x, y] = ambOvPos(fig.localToWorld(V3(0, 0.8, 0)));
+    if (ambSayUpdate(A.S, dt, x, y) || A.pt > 1.6) { A.phase = 'grab'; A.pt = 0; fig.rotation.x = 0; }
   }
   if (A.phase === 'grab' || A.phase === 'aim' || A.phase === 'fire') {
-    A.pt = (A.pt || 0) + dt;
-    const aimAt = cam.position.clone(), handGrab = gun.home.clone().add(V3(0, 0.1, 0)), handAim = V3(0.32, 0.98, -0.95);
+    A.pt += dt;
+    const aimAt = cam.position.clone(), handGrab = gun.home.clone().add(V3(0, 0.1, 0)), handAim = V3(0.3, 0.92, -0.95);
     let hp;
     if (A.phase === 'grab') {
-      const k = clamp(A.pt / 0.75);
-      if (k < 0.45) hp = fig.localToWorld(V3(0.86, -0.3, 0.1)).lerp(handGrab, smooth(k / 0.45));
+      const k = clamp(A.pt / 0.8);
+      if (k < 0.45) hp = fig.localToWorld(V3(0.84, -0.3, 0.1)).lerp(handGrab, smooth(k / 0.45));
       else { hp = handGrab.clone().lerp(handAim, smooth((k - 0.45) / 0.55)); if (!A.held) { A.held = true; SND.goreClick && SND.goreClick(); } }
-      if (k >= 1) { A.phase = 'aim'; A.at = 0; OV.txt.textContent = 'SCHNAPP DIR DIE AXT!'; OV.txt.style.opacity = 1; OV.bar.style.opacity = 1; SND.goreClick && SND.goreClick(); }
-    } else hp = handAim.clone().add(V3((Math.random() - 0.5) * 0.008, (Math.random() - 0.5) * 0.008, 0));
+      if (k >= 1) { A.phase = 'aim'; A.at = 0; OV.txt.textContent = 'SCHNAPP DIR DIE AXT!'; OV.txt.style.opacity = 1; OV.bar.style.opacity = 1; SND.goreClick && SND.goreClick(); ambSayStart(A.S, [AMB_LINES_TABLE[1]], A.p); SND.sobWail && SND.sobWail(A.p, 1); }
+    } else hp = handAim.clone().add(V3((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.04, 0)); // the gun shakes in its hand
     A.hand.position.copy(fig.worldToLocal(hp.clone()));
-    const sh = shoulder.clone(), d = hp.clone().sub(sh), L = d.length(); // the arm stretches from the shoulder to the hand
+    const sh = shoulder.clone(), d = hp.clone().sub(sh), L = d.length();
     A.arm.position.copy(fig.worldToLocal(sh.clone().addScaledVector(d, 0.5))); A.arm.scale.set(1, L, 1);
-    A.arm.quaternion.setFromUnitVectors(V3(0, 1, 0), d.clone().normalize());
-    if (A.held) { gun.hold.position.copy(hp); gun.hold.lookAt(aimAt); gun.lay.rotation.set(0, 0, 0); gun.model.rotation.set(0, 0, 0); gun.hold.scale.setScalar(1.6); }
+    A.arm.quaternion.setFromUnitVectors(V3(0, 1, 0), fig.worldToLocal(hp.clone()).sub(fig.worldToLocal(sh.clone())).normalize());
+    if (A.held) { gun.hold.position.copy(hp); gun.hold.lookAt(aimAt); gun.hold.rotateZ(Math.sin(A.t * 37) * 0.06); gun.lay.rotation.set(0, 0, 0); gun.model.rotation.set(0, 0, 0); gun.hold.scale.setScalar(1.6); }
     if (A.phase === 'aim') {
-      A.at += dt; const left = 1 - A.at / A.window; OV.bar.firstChild.style.width = Math.max(0, left * 100) + '%';
+      A.at += dt; OV.bar.firstChild.style.width = Math.max(0, (1 - A.at / A.window) * 100) + '%';
+      const [x, y] = ambOvPos(fig.localToWorld(V3(-0.2, 0.85, 0))); ambSayUpdate(A.S, dt, x, y);
       if (A.at >= A.window) { A.phase = 'fire'; A.ft = 0; }
     }
   }
   if (A.phase === 'fire') { // too slow
     A.ft += dt;
     if (!A.shot) {
-      A.shot = true; OV.txt.style.opacity = 0; OV.bar.style.opacity = 0;
+      A.shot = true; OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; if (OV.bub) OV.bub.style.display = 'none';
       gun.hold.updateMatrixWorld(true); const muz = gun.model.localToWorld(gun.model.userData.muzzle.clone());
       const fl = new THREE.Sprite(new THREE.SpriteMaterial({ map: GORE_GLOW_TEX, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); fl.position.copy(muz); fl.scale.setScalar(1.4); OV.scene.add(fl); A.fx.push({ m: fl, glow: 0.09 });
       SND.goreShot && SND.goreShot(2.3); GFX.flash = 1; GFX.white = 0.85; goreSplatScreen(9, 1.6); goreUiSplat(8); A.dead = true; A.dt0 = 0;
     }
   }
-  if (A.dead) { // you go down: the view tips over and darkens
+  if (A.dead) {
     A.dt0 += dt; const k = clamp(A.dt0 / 1.6);
     cam.position.set(lerp(0, -0.6, smooth(k)), lerp(1.75, 0.35, smooth(k)), 3.5); cam.lookAt(0, lerp(0.6, 0.9, k), -0.9); cam.rotateZ(lerp(0, 1.25, smooth(k)));
-    OV.black.style.opacity = String(clamp((A.dt0 - 0.9) / 1.2));
+    OV.black.style.transition = 'none'; OV.black.style.opacity = String(clamp((A.dt0 - 0.9) / 1.2));
     if (A.dt0 > 1.5 && !A.told) { A.told = true; OV.black.innerHTML = '<div>DU BIST TOT</div><div style="font:700 14px/1.3 system-ui,sans-serif;letter-spacing:.08em;color:#c9b4b4">ZURÜCK ZU LEVEL 1</div>'; SND.heartbeat && SND.heartbeat(0.6); }
     if (A.dt0 > 4.2 && !A.reset) { A.reset = true; ambushDeathReset(); }
   }
-  if (A.phase === 'chop') { // the axe comes up off the table and down through it
+  if (A.phase === 'chop') {
     A.ct += dt; const k = A.ct;
     if (k < 0.22) { const e = smooth(k / 0.22); axe.hold.position.lerpVectors(A.axeFrom, V3(0.45, 1.55, 1.1), e); axe.hold.rotation.set(lerp(0, 1.2, e), 0, lerp(0, -0.4, e)); }
-    else if (k < 0.34) { const e = easeIn((k - 0.22) / 0.12); axe.hold.position.lerpVectors(V3(0.45, 1.55, 1.1), V3(0.05, 0.98, -1.3), e); axe.hold.rotation.set(lerp(1.2, -1.1, e), 0, lerp(-0.4, 0, e)); }
+    else if (k < 0.34) { const e = easeIn((k - 0.22) / 0.12); axe.hold.position.lerpVectors(V3(0.45, 1.55, 1.1), V3(0.05, 0.9, -1.3), e); axe.hold.rotation.set(lerp(1.2, -1.1, e), 0, lerp(-0.4, 0, e)); }
     else if (!A.hit) {
       A.hit = true; A.phase = 'split'; A.st = 0;
-      SND.goreChop && SND.goreChop(1.6); SND.crunch && SND.crunch(1.2); SND.goreGush && SND.goreGush(1.2);
+      SND.goreChop && SND.goreChop(1.6); SND.crunch && SND.crunch(1.2); SND.goreGush && SND.goreGush(1.2); SND.yelp && SND.yelp(A.p, 2);
       GFX.flash = 0.7; GFX.shake = 1.5; goreSplatScreen(5, 1.3); goreUiSplat(4);
-      ovBlood(A, V3(0, 0.98, -1.3), V3(0, 0.6, 1).normalize(), 40, 3, 1.2);
-      for (const hv of A.halves) { hv.v.set(hv.sd * rand(0.6, 1), 0, 0); hv.spin = hv.sd * rand(1.6, 2.2); }
-      gun.hold.visible = true; A.held = false; A.drop = V3(0, 0, 0);
+      ovBlood(A, V3(0, 0.9, -1.3), V3(0, 0.6, 1).normalize(), 40, 3, 1.2);
+      for (const hv of A.halves) hv.spin = rand(1.6, 2.2);
+      A.held = false; A.drop = V3(0, 0, 0);
       goreCount(1.8);
     }
   }
-  if (A.phase === 'split') { // it comes apart down the middle and falls away to both sides
+  if (A.phase === 'split') {
     A.st += dt; const k = A.st;
-    for (const hv of A.halves) { hv.pivot.rotation.z = -hv.sd * Math.min(1.45, k * k * Math.abs(hv.spin) * 1.4); hv.pivot.position.x = hv.sd * (0.75 + Math.min(0.4, k * 0.5)); }
-    A.arm.visible = k < 0.05; A.hand.visible = k < 0.05; A.arm2.rotation.z = -0.3 - k;
-    if (k < 1.6 && Math.random() < dt * 30) ovBlood(A, V3(rand(-0.15, 0.15), 0.6 + rand(0, 0.7), -1.55), V3(rand(-0.5, 0.5), 1, 0.4).normalize(), 3, 2.2, 0.5);
+    for (const hv of A.halves) { hv.pivot.rotation.z = -hv.sd * Math.min(1.45, k * k * hv.spin * 1.4); hv.pivot.position.x = hv.sd * (0.75 + Math.min(0.4, k * 0.5)); }
+    A.arm.visible = k < 0.05; A.hand.visible = k < 0.05; A.arm2.rotation.z = -0.4 - k;
+    if (k < 1.6 && Math.random() < dt * 30) ovBlood(A, V3(rand(-0.15, 0.15), 0.5 + rand(0, 0.7), -1.55), V3(rand(-0.5, 0.5), 1, 0.4).normalize(), 3, 2.2, 0.5);
     if (gun.hold.position.y > 0.05) { A.drop.y -= 9 * dt; gun.hold.position.addScaledVector(A.drop, dt); if (gun.hold.position.y < 0.05) gun.hold.position.y = 0.05; }
     if (k > 0.5 && !A.won) { A.won = true; OV.txt.textContent = 'ÜBERLEBT'; OV.txt.style.color = '#f3e7e7'; OV.txt.style.opacity = 1; }
     if (k > 3) { OV.txt.style.color = '#ff2b2b'; ambushEnd(); return; }
@@ -10228,21 +10307,20 @@ function ambushUpdate(dt) {
   goreDrawScreen(dt);
   if (GFX.shake > 0.01) { cam.position.add(V3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(0.03 * GFX.shake)); GFX.shake *= Math.exp(-dt * 6); }
 }
-// shot dead: all progress is gone and it starts again from level 1
 function ambushDeathReset() {
   try { for (const k of ['bp.level', 'bp.tower', 'bp.clear', 'bp.clock', 'bp.bin', 'bp.stains', 'bp.sci']) localStorage.removeItem(k); } catch (e) { }
   const go = () => { try { location.reload(); } catch (e) { } };
   try { if (clearDb) { clearDb.close(); clearDb = null; } const req = indexedDB.deleteDatabase('bp.clears'); req.onsuccess = req.onerror = req.onblocked = go; setTimeout(go, 1500); } catch (e) { go(); }
 }
-// on level 10 it waits for a few quiet seconds of play, then it comes
-const AMB = { level: 0, t: 0, done: false };
+// level 10 starts like any other: the blocks hop in, and a few seconds later one of them stops
+const AMB = { level: 0, t: 0, done: false, at: 4 };
 function ambushTick(dt) {
-  if (!BLUT.ambush || G.rescue || OV.mode === 'ambush') return;
+  if (!BLUT.ambush || G.rescue || OV.mode === 'ambush' || OV.mode === 'notice') return;
   const lvl = location.hash === '#ueberfall' ? G.level : (BLUT.ambushLevel || 10);
-  if (G.mode === 'intro' || G.mode === 'restart' || G.level !== AMB.level) { AMB.level = G.level; AMB.t = 0; AMB.done = false; }
-  if (G.level !== lvl || G.mode !== 'play') return;
-  if (AMB.done || G.cut || G.hold || G.dropping) return;
-  AMB.t += dt; if (AMB.t > 3.5) { AMB.done = true; ambushStart(); }
+  if (G.mode === 'intro' || G.mode === 'restart' || G.level !== AMB.level) { AMB.level = G.level; AMB.t = 0; AMB.done = false; AMB.at = rand(3, 5); }
+  if (G.level !== lvl || G.mode !== 'play' || AMB.done) return;
+  AMB.t += dt;
+  if (AMB.t > AMB.at && !(G.cut && G.cut.mode === 'anim') && !G.hold && !G.dropping) { AMB.done = true; ambushStart(); }
 }
 function goreTick(rdt, dt) {
   try {
