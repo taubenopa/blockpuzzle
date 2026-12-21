@@ -14772,6 +14772,13 @@ const BLUT = {
   guts: true,         // Gedärme quellen aus der Wunde
   limbs: true,        // Arme und Beine werden abgerissen, der Stumpf spritzt
   hud: true,          // Kill- und Blut-Zähler oben rechts
+  bleedOut: true,     // die Hälften bluten aus: werden blass, glasige Augen, irgendwann tot
+  faceOff: true,      // Schrotflinte/Dynamit (manchmal Kettensäge/Axt) reißen das Gesicht ab
+  killCam: true,      // nach dem Kill kurz Zeitlupe aus einem anderen Winkel mit Kinobalken
+  uiBlood: true,      // Blutspritzer auf Rand, Kopfleiste und Knöpfen (bis zum Neustart)
+  bleedForever: true, // zerstörte Teile bluten weiter, auch in der Leiste und auf dem Brett
+  binOverflow: true,  // voller Mülleimer läuft über
+  binFull: 5,         // ab so vielen Teilen läuft er über
 };
 const PALETTE = ['#ff4560', '#ff8a12', '#ffd21a', '#9cf02c', '#22e070', '#0fe0c8', '#22c0ff', '#3f78ff', '#8a5cff', '#d356ff', '#ff4cc2', '#ff3a78'];
 const SLAB = { depth: 0.22, bevel: 0.05, y: 0.07 };
@@ -16243,12 +16250,12 @@ function splashBody(d,dt){
 }
 function updateDrips(p, dt) {
   updateSpurts(p, dt);
-  if (p.drips && (p.state==='board'||p.state==='rack') && G.time>(p.oozeAgain||0) && G.time-p.cutAt<20){
+  if (p.drips && (p.state==='board'||p.state==='rack') && G.time>(p.oozeAgain||0) && G.time-p.cutAt<(BLUT.bleedForever ? 1e9 : 20)){
     p.oozeAgain=G.time+1.85;
     stampEdge(p,p.wp.clone().setY(p.state==='board'?BOARD.surf:0),p.sc,false);
   }
   if (!p.drips || p.state === 'bin' || p.state === 'drop' || p.state === 'gone' || !p.m) return;
-  const age = G.time - p.cutAt, rate = BLUT.amount * (0.35 + 8 * Math.exp(-age / (10 * BLUT.long))) * (p.state === 'held' ? 1.6 : 1);
+  const age = G.time - p.cutAt, rate = BLUT.amount * ((BLUT.bleedForever ? 0.6 : 0.35) + 8 * Math.exp(-age / (10 * BLUT.long))) * (p.state === 'held' ? 1.6 : 1);
   p.dripAcc = (p.dripAcc || 0) + rate * dt;
   while (p.dripAcc >= 1) {
     p.dripAcc -= 1; const lp = p.drips[(Math.random() * p.drips.length) | 0];
@@ -24688,7 +24695,7 @@ function goreSplatScreen(n, power) {
 function goreDrawScreen(rdt) {
   if (!GFX.cv) return;
   GFX.pulseT = Math.max(0, (GFX.pulseT || 0) - rdt);
-  if (!GFX.splats.length && GFX.flash <= 0.01 && GFX.pulseT <= 0 && !(GFX.white > 0.01)) { if (GFX.dirty) { GFX.ctx.setTransform(1, 0, 0, 1, 0, 0); GFX.ctx.clearRect(0, 0, GFX.cv.width, GFX.cv.height); GFX.dirty = false; } return; }
+  if (!GFX.splats.length && GFX.flash <= 0.01 && GFX.pulseT <= 0 && !(GFX.white > 0.01) && !(GFX.letter > 0.01)) { if (GFX.dirty) { GFX.ctx.setTransform(1, 0, 0, 1, 0, 0); GFX.ctx.clearRect(0, 0, GFX.cv.width, GFX.cv.height); GFX.dirty = false; } return; }
   const cv = GFX.cv, dpr = Math.min(2, window.devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const c = GFX.ctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); GFX.dirty = true; c.globalAlpha = 1;
@@ -24721,6 +24728,7 @@ function goreDrawScreen(rdt) {
     c.beginPath(); c.ellipse(-s.r * 0.28, -s.r * 0.3, s.r * 0.2, s.r * 0.07, -0.5, 0, TAU); c.fill();
     c.restore();
   }
+  if (GFX.letter > 0.01) { const h = H * 0.1 * smooth(GFX.letter); c.globalAlpha = 1; c.fillStyle = '#000'; c.fillRect(0, 0, W, h); c.fillRect(0, H - h, W, h); } // kill-cam bars
   c.globalAlpha = 1;
 }
 function goreTimeScale(rdt) {
@@ -24730,10 +24738,12 @@ function goreTimeScale(rdt) {
   return lerp(0.22, 1, smooth(clamp((k - 0.35) / 0.65)));
 }
 function goreRender() {
+  const kc = goreKillCamApply(GFX.rdt || 0.016);
   if (GFX.shake > 0.003) {
     const o = GFX.off.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(0.09 * GFX.shake);
     camera.position.add(o); renderer.render(scene, camera); camera.position.sub(o);
   } else renderer.render(scene, camera);
+  if (kc) goreKillCamRestore();
 }
 function goreChunkMat(ci) {
   if (!goreChunkMats.has(ci)) {
@@ -24849,6 +24859,7 @@ function goreHit(F, gentle) {
     if (BLUT.splashOthers) goreSprayOthers(F, pos, big, ci);
     if (BLUT.organs && !G.rescue) { goreHeart(pos, ci, sc); if (!gentle || Math.random() < 0.5) goreEye(pos, ci, sc); }
     goreUltraHit(F, pos, ci, sc, W, gentle);
+    goreUltra2Hit(F, pos, ci, W, gentle);
     juiceBurst(pos.clone().add(V3(0, 0.05, 0)), ci, W ? 5 : gentle ? 6 : 12, W ? 1.1 : 1.6, 0.1 * sc);
     SND.goreGush && SND.goreGush(big);
     if (fp.m) SND.splat && SND.splat(fp, 1.1 * big);
@@ -25493,10 +25504,171 @@ function goreUltraTick(rdt, dt) { goreGlowsUpdate(dt); goreGutsUpdate(dt); goreL
 // flying meat leaves a thin trail, and lands wet instead of clinking
 function goreMeatTrail(dt) { for (const q of SHARDS) if (q.meat && !q.rest && Math.random() < dt * 22) juiceDrop(q.s.position.clone(), q.ci, q.v.clone().multiplyScalar(-0.1), rand(0.03, 0.05)); }
 function goreChunkLand(q) { SND.drip && SND.drip(); juiceDrop(q.s.position.clone().add(V3(0, 0.03, 0)), q.ci, V3(rand(-0.3, 0.3), 0.4, rand(-0.3, 0.3)), rand(0.05, 0.08)); }
+
+/* ===== ULTRA 2: Ausbluten, Gesicht abreißen, Kill-Cam, Blut auf der Oberfläche, Mülleimer läuft über ===== */
+// ---- bleeding out: the halves go weak, pale, glassy-eyed, and finally still ----
+MOODS.bleed1 = { ...MOODS.weak, pale: 0.45 };
+MOODS.bleed2 = { ...MOODS.faint, pale: 0.75, tears: 0.6 };
+MOODS.bleed3 = { ...MOODS.clouded, pale: 1 };
+MOODS.bleed4 = { ...MOODS.dead, pale: 1 };
+const DYING = [];
+const BLEED_STAGES = [[6, 'bleed1'], [14, 'bleed2'], [22, 'bleed3'], [30, 'bleed4']];
+function goreBleedOut(parts) {
+  if (!BLUT.bleedOut || G.rescue) return;
+  for (const q of parts || []) if (q && q.hasFace && !DYING.some(d => d.q === q)) DYING.push({ q, t: 0, stage: -1, next: 0 });
+}
+function goreDyingUpdate(dt) {
+  for (let i = DYING.length - 1; i >= 0; i--) {
+    const d = DYING[i], q = d.q; d.t += dt;
+    if (!q.m || q.state === 'gone' || q.state === 'bin' || q.state === 'drop' || q.discarded) { DYING.splice(i, 1); continue; }
+    let st = -1; for (let j = 0; j < BLEED_STAGES.length; j++) if (d.t >= BLEED_STAGES[j][0]) st = j;
+    if (st >= 0) {
+      d.next -= dt;
+      if (st !== d.stage || d.next <= 0) { setMood(q, BLEED_STAGES[st][1]); q.tmpUntil = 0; d.next = 0.5; } // it keeps slipping back to this, whatever else happens
+      if (st !== d.stage) { d.stage = st; if (st === 1) SND.sniffle && SND.sniffle(q); if (st === 2) SND.moan && SND.moan(q, 0.6); if (st === 3) { q.contort = 0.6; q.contortHold = G.time + 0.4; SND.groan && SND.groan(q); } }
+      if (st < 3 && Math.random() < dt * (0.5 - st * 0.12)) { q.contort = Math.max(q.contort || 0, 0.35); } // weaker twitches
+      if (st === 3) q.contort = 0;
+    }
+  }
+}
+
+// ---- the face is torn off: the skin flies away and raw meat is underneath ----
+const GORE_RAW_TEX = canvasTex(128, 128, (c) => {
+  c.fillStyle = '#7d0f17'; c.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 90; i++) { c.strokeStyle = `rgba(${150 + Math.random() * 60 | 0},${20 + Math.random() * 30 | 0},${30 + Math.random() * 25 | 0},.55)`; c.lineWidth = 1 + Math.random() * 2.5; c.beginPath(); const x = Math.random() * 128, y = Math.random() * 128; c.moveTo(x, y); c.quadraticCurveTo(x + rand(-20, 20), y + rand(-6, 6), x + rand(-40, 40), y + rand(-10, 10)); c.stroke(); }
+  for (let i = 0; i < 26; i++) { c.fillStyle = `rgba(240,220,190,${0.35 + Math.random() * 0.4})`; c.beginPath(); c.ellipse(Math.random() * 128, Math.random() * 128, rand(2, 7), rand(1.5, 4), rand(0, 3), 0, TAU); c.fill(); }
+  for (let i = 0; i < 18; i++) { c.fillStyle = 'rgba(40,0,4,.55)'; c.beginPath(); c.arc(Math.random() * 128, Math.random() * 128, rand(1.5, 5), 0, TAU); c.fill(); }
+});
+const GORE_RAW_MAT = new THREE.MeshStandardMaterial({ map: GORE_RAW_TEX, roughness: 0.16, metalness: 0, envMap: ENV, envMapIntensity: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); ENV_USERS.push(GORE_RAW_MAT);
+const FLAPS = [], FACELESS = [];
+function goreFaceOff(parts, ci) {
+  if (!BLUT.faceOff) return;
+  const q = (parts || []).filter(x => x && x.m && x.m.face && x.m.face.visible && !x.faceOff).sort((a, b) => b.cells.length - a.cells.length)[0];
+  if (!q) return;
+  try {
+    const f = q.m.face; q.faceOff = true;
+    const flap = f.clone(); flap.geometry = f.geometry.clone(); flap.material = Array.isArray(f.material) ? f.material.map(m => m.clone()) : f.material.clone(); f.parent.add(flap); flap.position.copy(f.position); flap.quaternion.copy(f.quaternion); flap.scale.copy(f.scale);
+    const raw = new THREE.Mesh(f.geometry, GORE_RAW_MAT); raw.position.copy(f.position); raw.quaternion.copy(f.quaternion); raw.scale.copy(f.scale); raw.renderOrder = f.renderOrder; f.parent.add(raw);
+    f.visible = false; q.m.rawFace = raw; FACELESS.push(q);
+    const at = flap.getWorldPosition(V3()); scene.attach(flap);
+    FLAPS.push({ o: flap, v: V3(rand(-1.5, 1.5), rand(2.6, 3.6), rand(-0.5, 1.8)), spin: V3(rand(-7, 7), rand(-3, 3), rand(-7, 7)), t: 0, rest: false, ci });
+    STUMPS.push({ q, local: q.m.root.worldToLocal(at.clone()), out: V3(0, 1, 0), ci, t: 0, beat: 0 });
+    juiceBurst(at, ci, 8, 1.4, 0.08); SND.tteudeukWet && SND.tteudeukWet(1.2); SND.fiberPop && SND.fiberPop(1);
+  } catch (e) { console.warn('faceOff', e); }
+}
+function goreFlapsUpdate(dt) {
+  for (let i = FLAPS.length - 1; i >= 0; i--) {
+    const L = FLAPS[i], o = L.o; L.t += dt;
+    if (!L.rest) {
+      L.v.y -= 7 * dt; L.v.multiplyScalar(Math.exp(-dt * 0.8)); o.position.addScaledVector(L.v, dt); // a flap of skin: it flutters more than it flies
+      o.rotation.x += L.spin.x * dt; o.rotation.y += L.spin.y * dt; o.rotation.z += L.spin.z * dt;
+      if (Math.random() < dt * 14) juiceDrop(o.position.clone(), L.ci, L.v.clone().multiplyScalar(-0.1), rand(0.035, 0.055));
+      const gy = juiceSurf(o.position.x, o.position.z) + 0.02;
+      if (o.position.y < gy) { o.position.y = gy; L.rest = true; o.rotation.set(rand(-0.2, 0.2), rand(0, TAU), rand(-0.2, 0.2)); juiceBurst(o.position.clone(), L.ci, 4, 0.4, 0.07); SND.drip && SND.drip(); }
+    }
+    if (L.t > 28) { o.scale.multiplyScalar(1 - dt * 2); if (L.t > 29.5) { scene.remove(o); FLAPS.splice(i, 1); } }
+  }
+}
+
+// ---- kill-cam: cut to a low angle on the wound, letterboxed, while it plays in slow motion ----
+const KCAM = { t: 0, dur: 0, at: null, side: 1, pos: new THREE.Vector3(), q: new THREE.Quaternion() };
+function goreKillCam(at) {
+  if (!BLUT.killCam || G.rescue) return;
+  KCAM.t = 0; KCAM.dur = 1.7; KCAM.at = at.clone(); KCAM.side = Math.random() < 0.5 ? -1 : 1;
+}
+function goreKillCamApply(rdt) { // around the render only; the game's own camera is put back straight after
+  if (!KCAM.at || KCAM.t >= KCAM.dur) { if (KCAM.at && KCAM.t >= KCAM.dur) KCAM.at = null; GFX.letter = Math.max(0, (GFX.letter || 0) - rdt * 5); return false; }
+  KCAM.t += rdt; GFX.letter = Math.min(1, (GFX.letter || 0) + rdt * 8);
+  const k = KCAM.t / KCAM.dur, c = camera.position, a = KCAM.at;
+  KCAM.pos.copy(c); KCAM.q.copy(camera.quaternion);
+  const off = V3().subVectors(c, a), dist = off.length();
+  const ang = KCAM.side * (0.85 + 0.35 * k), down = 0.42 + 0.08 * k; // swing round and drop low, drifting on
+  const flat = Math.hypot(off.x, off.z), base = Math.atan2(off.z, off.x) + ang;
+  const r = dist * (0.55 - 0.08 * k);
+  c.set(a.x + Math.cos(base) * r * Math.cos(down), a.y + r * Math.sin(down) + 0.15, a.z + Math.sin(base) * r * Math.cos(down));
+  if (flat < 1e-4) c.x += 0.01;
+  camera.lookAt(a); return true;
+}
+function goreKillCamRestore() { camera.position.copy(KCAM.pos); camera.quaternion.copy(KCAM.q); }
+
+// ---- blood on the interface itself: small dried splats over the edges, the header and the buttons, until the game is restarted ----
+const UIB = { cv: null, ctx: null, list: [], w: 0, h: 0 };
+function goreUiSplat(n) {
+  if (!BLUT.uiBlood) return;
+  if (!UIB.cv) {
+    const cv = document.createElement('canvas'); cv.id = 'goreUi'; cv.setAttribute('aria-hidden', 'true');
+    cv.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:30';
+    document.body.appendChild(cv); UIB.cv = cv; UIB.ctx = cv.getContext('2d');
+    addEventListener('resize', () => { UIB.w = 0; goreUiDraw(); });
+  }
+  const W = innerWidth, H = innerHeight;
+  for (let i = 0; i < n; i++) {
+    const edge = (Math.random() * 4) | 0, along = Math.random();
+    const x = edge === 0 ? along * W : edge === 1 ? along * W : edge === 2 ? rand(0, 0.08) * W : W - rand(0, 0.08) * W;
+    const y = edge === 0 ? rand(0, 0.09) * H : edge === 1 ? H - rand(0, 0.16) * H : along * H;
+    const r = rand(7, 22), path = new Path2D(), rr = rngFrom((Math.random() * 1e9) | 0), ang = rand(0, TAU);
+    const pts = []; for (let j = 0; j < 12; j++) { const an = j / 12 * TAU, rad = r * (0.6 + 0.55 * rr()); pts.push([Math.cos(an) * rad, Math.sin(an) * rad]); }
+    for (let j = 0; j <= 12; j++) { const a = pts[j % 12], b = pts[(j + 1) % 12], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2; j ? path.quadraticCurveTo(a[0], a[1], mx, my) : path.moveTo(mx, my); }
+    path.closePath();
+    for (let j = 0; j < 9; j++) { const a = ang + rand(-0.6, 0.6), d = r * (1.2 + rr() * 2.4), sz = Math.max(0.8, r * 0.13 * (1 - d / (r * 4))); path.moveTo(Math.cos(a) * d + sz * 1.7, Math.sin(a) * d); path.ellipse(Math.cos(a) * d, Math.sin(a) * d, sz * 1.7, sz, a, 0, TAU); }
+    if (Math.random() < 0.6) { const dx = rand(-0.4, 0.4) * r, w = rand(2, 4), L = rand(14, 60); path.rect(dx - w / 2, 0, w, L); path.moveTo(dx + w, L); path.arc(dx, L, w, 0, TAU); }
+    UIB.list.push({ x: x / W, y: y / H, path, a: rand(0.72, 0.9), col: Math.random() < 0.5 ? '#4e0207' : '#62050c' });
+  }
+  while (UIB.list.length > 36) UIB.list.shift();
+  goreUiDraw();
+}
+function goreUiDraw() {
+  if (!UIB.cv) return;
+  const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  if (UIB.w !== W || UIB.h !== H) { UIB.w = W; UIB.h = H; UIB.cv.width = Math.round(W * dpr); UIB.cv.height = Math.round(H * dpr); }
+  const c = UIB.ctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  for (const s of UIB.list) { c.save(); c.translate(s.x * W, s.y * H); c.globalAlpha = s.a; c.fillStyle = s.col; c.fill(s.path); c.globalAlpha = s.a * 0.35; c.fillStyle = '#ffd6d6'; c.beginPath(); c.ellipse(-3, -4, 3, 1.2, -0.5, 0, TAU); c.fill(); c.restore(); }
+}
+
+// ---- the bin is full: blood and bits come over the rim and run down the outside ----
+function goreBinOverflow(dt) {
+  if (!BLUT.binOverflow || G.rescue || !BIN.root.parent || BINS.items.length < (BLUT.binFull ?? 5)) return;
+  const over = BINS.items.length - (BLUT.binFull ?? 5) + 1, sc = BIN.root.getWorldScale(V3()).x, R = BIN.Ri * sc * 1.02;
+  GFX.ovAcc = (GFX.ovAcc || 0) + dt * Math.min(6, 1.2 + over * 0.8);
+  while (GFX.ovAcc >= 1) {
+    GFX.ovAcc -= 1;
+    const top = BIN.root.localToWorld(V3(0, BIN.H, 0)), a = Math.atan2(camera.position.z - top.z, camera.position.x - top.x) + rand(-1.3, 1.3);
+    const it = BINS.items[(Math.random() * BINS.items.length) | 0], ci = it && it.p ? it.p.color : 0;
+    juiceDrop(V3(top.x + Math.cos(a) * R, top.y, top.z + Math.sin(a) * R), ci, V3(Math.cos(a) * rand(0.2, 0.6), rand(0, 0.4), Math.sin(a) * rand(0.2, 0.6)), rand(0.06, 0.1));
+    if (BLUT.chunks && Math.random() < 0.08 * over) goreChunks(V3(top.x + Math.cos(a) * R * 0.8, top.y + 0.05, top.z + Math.sin(a) * R * 0.8), ci, sc * 0.8, 1, 0.8, V3(Math.cos(a), 0.3, Math.sin(a)).normalize());
+  }
+}
+
+// runs of blood down the outside of the bin, growing from the rim
+const BIN_RUNS = [], BIN_RUN_MAT = new THREE.MeshStandardMaterial({ color: 0x8e0714, emissive: 0x2a0003, roughness: 0.08, metalness: 0, envMap: ENV, envMapIntensity: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); ENV_USERS.push(BIN_RUN_MAT);
+function goreBinRuns(dt) {
+  const full = BLUT.binOverflow && !G.rescue && BINS.items.length >= (BLUT.binFull ?? 5);
+  if (!full) { while (BIN_RUNS.length) { const r = BIN_RUNS.pop(); r.m.parent && r.m.parent.remove(r.m); r.m.geometry.dispose(); } return; }
+  const want = Math.min(10, 3 + (BINS.items.length - (BLUT.binFull ?? 5)) * 2);
+  if (BIN_RUNS.length < want && Math.random() < dt * 0.8) {
+    const lc = BIN.body.worldToLocal(camera.position.clone()), th = Math.atan2(lc.x, lc.z) + rand(-0.75, 0.75), w = rand(0.035, 0.08), max = BIN.H * rand(0.25, 0.85);
+    const g = new THREE.CylinderGeometry(1.612, 1.612 - 0.115 * max / BIN.H, 1, 4, 1, true, th - w / 2, w); g.translate(0, -0.5, 0); // the can is 1.6 across at the rim and narrows a little going down
+    const m = new THREE.Mesh(g, BIN_RUN_MAT); m.position.y = BIN.H - 0.02; m.scale.y = 0.001; BIN.body.add(m);
+    BIN_RUNS.push({ m, len: 0, max, sp: rand(0.12, 0.3) });
+  }
+  for (const r of BIN_RUNS) { r.len = Math.min(r.max, r.len + r.sp * dt * (1 - 0.7 * r.len / r.max)); r.m.scale.y = Math.max(0.001, r.len); }
+}
+function goreUltra2Hit(F, pos, ci, W, gentle) {
+  if (G.rescue) return;
+  goreBleedOut(F.parts);
+  const style = F.style;
+  if (style === 'dynamite' || style === 'shotgun' || (style === 'chainsaw' && Math.random() < 0.35) || (style === 'axe' && Math.random() < 0.25)) goreFaceOff(F.parts, ci);
+  if (!gentle) goreKillCam(pos);
+  goreUiSplat(style === 'dynamite' ? 6 : style === 'shotgun' || style === 'chainsaw' ? 3 : 1 + (Math.random() < 0.5 ? 1 : 0));
+}
+function goreUltra2Tick(rdt, dt) {
+  goreDyingUpdate(dt); goreFlapsUpdate(dt); goreBinOverflow(dt); goreBinRuns(dt);
+  for (let i = FACELESS.length - 1; i >= 0; i--) { const q = FACELESS[i]; if (!q.m || !q.m.face) { FACELESS.splice(i, 1); continue; } if (q.m.face.visible) q.m.face.visible = false; }
+}
 function goreTick(rdt, dt) {
   try {
     GFX.shake *= Math.exp(-rdt * 6); if (GFX.shake < 0.003) GFX.shake = 0;
-    wpnBarTick(); wpnGuard(); goreTrail(); goreFlies(dt); goreBinOoze(dt); goreOrgansUpdate(dt); goreUltraTick(rdt, dt); goreDrawScreen(rdt);
+    wpnBarTick(); wpnGuard(); goreTrail(); goreFlies(dt); goreBinOoze(dt); goreOrgansUpdate(dt); goreUltraTick(rdt, dt); goreUltra2Tick(rdt, dt); GFX.rdt = rdt; goreDrawScreen(rdt);
   } catch (e) { if (!GFX.err) { GFX.err = 1; console.warn('gore', e); } }
 }
 await yieldScene();
