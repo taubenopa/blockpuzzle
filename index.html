@@ -40,7 +40,7 @@ body{position:fixed;inset:0}
 .dialog .card{touch-action:pan-y}
 main{position:absolute;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 header{display:flex;align-items:center;justify-content:space-between;gap:10px;
-  padding:calc(8px + env(safe-area-inset-top)) clamp(12px,3.5vw,40px) 8px;
+  padding:calc(8px + max(env(safe-area-inset-top,0px),var(--sat,0px))) clamp(12px,3.5vw,40px) 8px;
   background:linear-gradient(#fffdf8,#fff4e2);border-bottom:1px solid var(--line);
   box-shadow:0 2px 10px #b48a5a1f;position:relative;z-index:3}
 .brand{display:flex;align-items:center;gap:9px;min-width:0}
@@ -61,7 +61,7 @@ nav svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2.2;st
 #stage{position:relative;min-height:0;overflow:hidden;touch-action:none}
 #scene{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
 footer{display:flex;align-items:center;justify-content:space-between;gap:10px;
-  padding:8px clamp(12px,3.5vw,40px) calc(8px + env(safe-area-inset-bottom));
+  padding:8px clamp(12px,3.5vw,40px) calc(8px + max(env(safe-area-inset-bottom,0px),var(--sab,0px)));
   background:linear-gradient(#fff4e2,#fffdf8);border-top:1px solid var(--line);z-index:3;min-height:52px}
 /* Reserve the wrapped height of both prompts so a cut never resizes the board. */
 .hint-slot{font-size:15px;font-weight:600;color:var(--ink2);word-break:keep-all;line-height:1.35;min-height:2.7em;display:grid;align-items:center;flex:1;min-width:0}
@@ -395,6 +395,7 @@ html:lang(zh){font-family:system-ui,sans-serif}
       <option value="auto" data-i18n="settings.auto">브라우저 언어</option>
       <option value="ko" lang="ko">한국어</option>
       <option value="ja" lang="ja">日本語</option>
+      <option value="de" lang="de">Deutsch</option>
       <option value="en" lang="en">English</option>
       <option value="zh-Hans" lang="zh-Hans">简体中文</option>
       <option value="zh-Hant" lang="zh-Hant">繁體中文</option>
@@ -446,6 +447,7 @@ html:lang(zh){font-family:system-ui,sans-serif}
       <option value="auto" data-i18n="settings.auto">브라우저 언어</option>
       <option value="ko" lang="ko">한국어</option>
       <option value="ja" lang="ja">日本語</option>
+      <option value="de" lang="de">Deutsch</option>
       <option value="en" lang="en">English</option>
       <option value="zh-Hans" lang="zh-Hans">简体中文</option>
       <option value="zh-Hant" lang="zh-Hant">繁體中文</option>
@@ -459,9 +461,10 @@ html:lang(zh){font-family:system-ui,sans-serif}
 </div></div>
 <button id="reload" data-i18n="reload">화면을 다시 불러오기</button>
 <script src="game-i18n.js?v=2"></script>
-<script src="messages.js?v=17"></script>
+<script src="messages.js?v=18"></script>
 <script>
 const paperText={
+  de:['Nach Utopia','Zurück zum Puzzle','Utopia ließ sich nicht öffnen. Versuch es noch mal.'],
   ko:['유토피아로','본편으로 돌아가기','문이 열리지 않아요. 다시 시도해 주세요.'],
   en:['To Utopia','Back to the puzzle','Could not open Utopia. Please try again.'],
   ja:['ユートピアへ','本編に戻る','ユートピアを開けませんでした。もう一度お試しください。'],
@@ -472,7 +475,7 @@ for(const [l,[go,back,failed]] of Object.entries(paperText))
   Object.assign(blockPuzzleMessages[l],{'paper.go':go,'paper.back':back,'paper.failed':failed});
 const gameText = createGameI18n({
   messages: blockPuzzleMessages,
-  fallback: 'ko',
+  fallback: 'en',
   storageKey: 'bp.language',
   aliases: { zh: 'zh-Hans', 'zh-TW': 'zh-Hant', 'zh-HK': 'zh-Hant', 'zh-MO': 'zh-Hant' }
 });
@@ -2150,7 +2153,7 @@ function updateCam(dt) {
 }
 function resize() {
   const w = Math.max(1, stageEl.clientWidth), h = Math.max(1, stageEl.clientHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.setSize(w, h, false);
+  renderer.setPixelRatio(mobDpr()); renderer.setSize(w, h, false);
   camera.aspect = w / h;
   if (G.pieces.length && !BINW?.entering) {
     computeLayout(false); BIN.root.position.set(BIN.tgt.x, 0, BIN.tgt.z);
@@ -8972,8 +8975,8 @@ function tick(dt) {
 }
 function frame(now) {
   requestAnimationFrame(frame);
-  let dt = (now - last) / 1000; last = now; if (!(dt > 0)) dt = 0; if (dt > 0.05) dt = 0.05;
-  if (lost || MANUAL || PaperDoor.inside) return;
+  let dt = (now - last) / 1000; last = now; if (!(dt > 0)) dt = 0; if (!document.hidden) mobQuality(dt * 1000); if (dt > 0.05) dt = 0.05;
+  if (lost || MANUAL || PaperDoor.inside || MOB.hold) return;
   if (!G.paused) { const gs = goreTimeScale(dt); tick(dt * gs); goreTick(dt, dt * gs); }
   goreRender();
 }
@@ -9013,7 +9016,7 @@ function goreDrawScreen(rdt) {
   if (!GFX.cv) return;
   GFX.pulseT = Math.max(0, (GFX.pulseT || 0) - rdt);
   if (!GFX.splats.length && GFX.flash <= 0.01 && GFX.pulseT <= 0 && !(GFX.white > 0.01) && !(GFX.letter > 0.01)) { if (GFX.dirty) { GFX.ctx.setTransform(1, 0, 0, 1, 0, 0); GFX.ctx.clearRect(0, 0, GFX.cv.width, GFX.cv.height); GFX.dirty = false; } return; }
-  const cv = GFX.cv, dpr = Math.min(2, window.devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
+  const cv = GFX.cv, dpr = Math.min(1.5, mobDpr()), W = cv.clientWidth, H = cv.clientHeight;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const c = GFX.ctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); GFX.dirty = true; c.globalAlpha = 1;
   // the edges go dark when it hits, and after a kill they keep closing in with a slow heartbeat
@@ -9801,9 +9804,10 @@ function goreHudTick() {
     gHud = document.createElement('div'); gHud.id = 'goreHud';
     gHud.style.cssText = 'position:absolute;right:10px;top:10px;z-index:4;pointer-events:none;display:flex;gap:10px;padding:5px 10px;border-radius:12px;background:rgba(14,10,10,.72);color:#f1e6e6;font:700 12px/1.2 system-ui,sans-serif;letter-spacing:.02em;transition:top .2s,opacity .8s';
     stageEl.appendChild(gHud);
+    if (matchMedia('(max-width:560px)').matches) { gHud.style.right = 'auto'; gHud.style.left = '52px'; gHud.style.bottom = '10px'; gHud.style.top = 'auto'; gHud.low = true; }
   }
   const txt = `💀 ${GSTAT.kills}   🩸 ${GSTAT.liters.toFixed(1).replace('.', ',')} L`; if (gHud.textContent !== txt) gHud.textContent = txt;
-  const top = wpnBar && wpnBar.style.display !== 'none' ? (wpnBar.offsetHeight + 16) + 'px' : '10px'; if (gHud.style.top !== top) gHud.style.top = top;
+  const top = wpnBar && wpnBar.style.display !== 'none' ? (wpnBar.offsetHeight + 16) + 'px' : '10px'; if (!gHud.low && gHud.style.top !== top) gHud.style.top = top;
   const op = OV.mode === 'notice' || OV.mode === 'ambush' || EV.cur ? '0' : '1'; if (gHud.style.opacity !== op) gHud.style.opacity = op;
   const show = G.mode === 'play' && !G.rescue ? 'flex' : 'none'; if (gHud.style.display !== show) gHud.style.display = show;
 }
@@ -9938,7 +9942,7 @@ function goreUiSplat(n) {
 }
 function goreUiDraw() {
   if (!UIB.cv) return;
-  const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  const dpr = Math.min(1.5, mobDpr()), W = innerWidth, H = innerHeight;
   if (UIB.w !== W || UIB.h !== H) { UIB.w = W; UIB.h = H; UIB.cv.width = Math.round(W * dpr); UIB.cv.height = Math.round(H * dpr); }
   const c = UIB.ctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   for (const s of UIB.list) { c.save(); c.translate(s.x * W, s.y * H); c.globalAlpha = s.a; c.fillStyle = s.col; c.fill(s.path); c.globalAlpha = s.a * 0.35; c.fillStyle = '#ffd6d6'; c.beginPath(); c.ellipse(-3, -4, 3, 1.2, -0.5, 0, TAU); c.fill(); c.restore(); }
@@ -10029,7 +10033,7 @@ function ovInit() {
     const label = document.createElement('div'); label.style.cssText = 'position:absolute;left:0;right:0;bottom:8px;text-align:center;font:800 13px/1.2 system-ui,sans-serif;letter-spacing:.04em;color:#f3e7e7;text-shadow:0 1px 6px #000;pointer-events:none';
     const hint = document.createElement('div'); hint.textContent = 'Waffe vom Tisch nehmen'; hint.style.cssText = 'position:absolute;left:12px;top:9px;font:700 10.5px/1 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,220,220,.55);pointer-events:none';
     el.append(cv, label, hint); stageEl.appendChild(el); OV.css0 = el.style.cssText; OV.hint = hint;
-    const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true }); r.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+    const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true }); r.setPixelRatio(mobDpr());
     r.outputEncoding = THREE.sRGBEncoding; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.shadowMap.enabled = true;
     const scene = new THREE.Scene(), env = ovEnv(r), cam = new THREE.PerspectiveCamera(30, 2, 0.1, 50);
     scene.add(new THREE.HemisphereLight(0xfff1e6, 0x2a1c18, 0.55));
@@ -10066,7 +10070,7 @@ function ovInit() {
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 40), new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.75, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.004; scene.add(ring);
     Object.assign(OV, { el, cv, r, scene, cam, env, label, ring, table, key, matCache: remat });
     const pick = (e) => {
-      e.stopPropagation(); e.preventDefault();
+      e.stopPropagation(); e.preventDefault(); if (OV.shut && OV.mode === 'pick') { ovFold(false); return; }
       const rc = cv.getBoundingClientRect(), x = ((e.clientX - rc.left) / rc.width) * 2 - 1, y = -((e.clientY - rc.top) / rc.height) * 2 + 1;
       OV.ray.setFromCamera({ x, y }, cam); const h = OV.ray.intersectObjects(OV.hits, false)[0];
       if (h) ovTap(h.object.userData.k);
@@ -10077,8 +10081,12 @@ function ovInit() {
   } catch (e) { console.warn('table', e); OV.ok = false; }
   return OV.ok;
 }
+function ovFold(shut) { // open: the whole table; shut: a strip with the weapon in hand, tap to open again
+  OV.shut = shut; clearTimeout(OV.foldT); const st = OV.el.style; st.transition = 'height .22s ease'; st.height = shut ? '44px' : '206px'; OV.cv.style.visibility = shut ? 'hidden' : 'visible'; OV.hint.style.display = shut ? 'none' : 'block';
+  OV.label.style.cssText = OV.label.style.cssText.replace(/bottom:\s*\d+px/, 'bottom: ' + (shut ? 13 : 8) + 'px'); OV.label.textContent = shut ? WPN_LABEL(wpnSel).join(' ') + '  ·  Waffe wechseln ▾' : WPN_LABEL(wpnSel)[1];
+}
 function ovTap(k) {
-  if (OV.mode === 'pick') { wpnSel = k; try { localStorage.setItem('bp.weapon', k); } catch (er) { } SND.goreClick && SND.goreClick(); OV.items[k].lift = 1.4; }
+  if (OV.mode === 'pick') { clearTimeout(OV.foldT); OV.foldT = setTimeout(() => { if (OV.mode === 'pick') ovFold(true); }, 420); wpnSel = k; try { localStorage.setItem('bp.weapon', k); } catch (er) { } SND.goreClick && SND.goreClick(); OV.items[k].lift = 1.4; }
   else if (OV.mode === 'ambush') ambushTap(k);
 }
 function ovSize() {
@@ -10087,6 +10095,7 @@ function ovSize() {
 }
 function ovLoop(now) {
   OV.raf = 0; if (OV.mode === 'off') return;
+  if (MOB.hold || (OV.mode === 'pick' && (OV.shut || G.paused)) || (OV.mode === 'pick' && now - OV.last < 30)) { if (MOB.hold) OV.last = 0; OV.raf = requestAnimationFrame(ovLoop); return; }
   const dt = Math.min(0.05, Math.max(0, (now - (OV.last || now)) / 1000)); OV.last = now; OV.t += dt;
   ovSize();
   if (OV.mode === 'pick') {
@@ -10114,8 +10123,8 @@ function tableTick() {
   if (OV.mode === 'ambush' || OV.mode === 'notice') return true;
   if (!ovInit()) return false;
   const show = !!(BLUT.weapons && G.cut && G.cut.mode !== 'anim' && !G.rescue && G.mode === 'play');
-  if (show && OV.mode !== 'pick') { ovReset(); OV.mode = 'pick'; OV.el.style.cssText = OV.css0; OV.el.style.display = 'block'; OV.hint.textContent = 'Waffe vom Tisch nehmen'; OV.scene.background = null; ovRun(); }
-  if (!show && OV.mode === 'pick') { OV.mode = 'off'; OV.el.style.display = 'none'; }
+  if (show && OV.mode !== 'pick') { ovReset(); OV.mode = 'pick'; OV.el.style.cssText = OV.css0; OV.el.style.display = 'block'; OV.hint.textContent = 'Waffe vom Tisch nehmen'; OV.scene.background = null; ovFold(false); ovRun(); }
+  if (!show && OV.mode === 'pick') { ovFold(false); OV.mode = 'off'; OV.el.style.display = 'none'; }
   wpnBar = OV.el; return true;
 }
 
@@ -10187,7 +10196,7 @@ function goreNoticeCam() {
 }
 // the curtain: k 0..1 runs down over everything; then it drains away downwards
 function ambCurtain(drain, k) {
-  const cc = OV.cc, W = innerWidth, H = innerHeight, dpr = Math.min(2, devicePixelRatio || 1), c = cc.getContext('2d');
+  const cc = OV.cc, W = innerWidth, H = innerHeight, dpr = Math.min(1.5, mobDpr()), c = cc.getContext('2d');
   if (cc.width !== Math.round(W * dpr) || cc.height !== Math.round(H * dpr)) { cc.width = Math.round(W * dpr); cc.height = Math.round(H * dpr); }
   cc.style.display = 'block'; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   if (!OV.cd || !drain && k < 0.03) { const n = Math.max(12, Math.round(W / 26)); OV.cd = Array.from({ length: n + 1 }, (_, i) => ({ a: (i % 2 ? 0.02 : 0.2) + Math.random() * 0.26, b: (i % 2 ? 0.2 : 0.02) + Math.random() * 0.26, w: rand(2, 6), l: rand(50, 190) })); }
@@ -10286,7 +10295,7 @@ function ambushDive() { // the room is already there, inside the pupil
   const A = OV.amb; Object.assign(A, { phase: 'dive', dv: 0, t: 0, gl: 1 }); A.fig.visible = false;
   OV.mode = 'ambush'; OV.scene.background = new THREE.Color(0x070404); OV.key.intensity = 0.35; OV.ring.visible = false; ambLayout();
   document.body.appendChild(OV.el);
-  OV.el.style.cssText = 'position:fixed;inset:0;z-index:25;display:block;overflow:hidden;background:#070404;touch-action:none;border-radius:0;pointer-events:none;opacity:0;clip-path:circle(0px at 50% 50%)';
+  ovFold(false); OV.el.style.cssText = 'position:fixed;inset:0;z-index:25;display:block;overflow:hidden;background:#070404;touch-action:none;border-radius:0;pointer-events:none;opacity:0;clip-path:circle(0px at 50% 50%)';
   OV.cover.style.opacity = 1; OV.label.textContent = ''; OV.hint.textContent = ''; OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; OV.black.style.opacity = 0; OV.black.innerHTML = '';
   if (OV.bub) OV.bub.style.display = 'none';
 }
@@ -11021,7 +11030,7 @@ EVS.boss = function* (A) {
   yield* roar(1.6); goreSplatScreen(1, 0.8); evText(`DER FLEISCHBERG`); info.innerHTML = `<span style="color:#e9d6d6;font-size:14px">aus ${cn} Toten</span>`; yield* evTalk(A, V3(c.x, 1.5, c.z - 2.2), [['DU HAST UNS GEMACHT.', 0.9, 0.9]], live);
   // ---- the fight ----
   const MAX = BLUT.bossHp || 330, S = A.S = { hp: MAX, lives: BLUT.bossLives || 3, phase: 0, w: 0, cd: 0, dyn: 2, heat: 0, down: false, x: 0, y: 0, shots: [], att: 3, slam: null, grab: null, fly: [], over: false }, HM = S.lives, hearts = () => { info.textContent = '❤️'.repeat(Math.max(0, S.lives)) + '🖤'.repeat(HM - Math.max(0, S.lives)); };
-  const bar = document.createElement('div'); bar.id = 'bossBar'; bar.style.cssText = 'position:fixed;left:8px;right:8px;bottom:62px;z-index:28;display:flex;gap:6px;padding:6px;border-radius:18px;background:rgba(14,8,8,.86);box-shadow:0 4px 18px rgba(0,0,0,.45);touch-action:none;max-width:460px;margin:0 auto'; const btns = BOSS_WPN.map((w, i) => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `<span style="font-size:23px;line-height:1.15">${w.ic}</span><span style="font-size:10.5px;font-weight:800">${w.nm}</span>`; b.style.cssText = 'flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 2px 6px;border:0;border-radius:13px;color:#fff;background:transparent;font-family:inherit;cursor:pointer'; b.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); if (w.n && S.dyn <= 0) return; S.w = i; S.down = false; sync(); SND.goreClick && SND.goreClick(); }); bar.appendChild(b); return b; }), sync = () => btns.forEach((b, i) => { b.style.background = i === S.w ? 'linear-gradient(#8d0a14,#52040b)' : 'transparent'; if (BOSS_WPN[i].n) { b.style.opacity = S.dyn > 0 ? 1 : 0.35; b.lastChild.textContent = 'x' + S.dyn; } }); for (const ev of ['pointerup', 'pointermove', 'click']) bar.addEventListener(ev, e => e.stopPropagation()); document.body.appendChild(bar); A.dom.push(bar); sync(); hearts(); evText('DER FLEISCHBERG');
+  const bar = document.createElement('div'); bar.id = 'bossBar'; bar.style.cssText = 'position:fixed;left:8px;right:8px;bottom:calc(62px + max(env(safe-area-inset-bottom,0px),var(--sab,0px)));z-index:28;display:flex;gap:6px;padding:6px;border-radius:18px;background:rgba(14,8,8,.86);box-shadow:0 4px 18px rgba(0,0,0,.45);touch-action:none;max-width:460px;margin:0 auto'; const btns = BOSS_WPN.map((w, i) => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `<span style="font-size:23px;line-height:1.15">${w.ic}</span><span style="font-size:10.5px;font-weight:800">${w.nm}</span>`; b.style.cssText = 'flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 2px 6px;border:0;border-radius:13px;color:#fff;background:transparent;font-family:inherit;cursor:pointer'; b.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); if (w.n && S.dyn <= 0) return; S.w = i; S.down = false; sync(); SND.goreClick && SND.goreClick(); }); bar.appendChild(b); return b; }), sync = () => btns.forEach((b, i) => { b.style.background = i === S.w ? 'linear-gradient(#8d0a14,#52040b)' : 'transparent'; if (BOSS_WPN[i].n) { b.style.opacity = S.dyn > 0 ? 1 : 0.35; b.lastChild.textContent = 'x' + S.dyn; } }); for (const ev of ['pointerup', 'pointermove', 'click']) bar.addEventListener(ev, e => e.stopPropagation()); document.body.appendChild(bar); A.dom.push(bar); sync(); hearts(); evText('DER FLEISCHBERG');
   const WS = {}; for (const w of BOSS_WPN) { const g = evAdd(A, new THREE.Group()), m = WPN[w.k].make(); g.add(m); g.visible = false; WS[w.k] = { g, m, t: 9 }; } const front = d => camera.position.clone().sub(c).normalize().multiplyScalar(d);
   // where a tap meets the monster: a point on the plane through its front that faces you
   const touch = (x, y) => { const r = rayAt(x, y).ray, n = camera.position.clone().sub(c).normalize(), pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, c.clone().add(V3(0, 1.1 * U, 0)).addScaledVector(n, 1.5 * U)); return r.intersectPlane(pl, V3()); };
@@ -11079,9 +11088,70 @@ EVS.boss = function* (A) {
 function goreTick(rdt, dt) {
   try {
     GFX.shake *= Math.exp(-rdt * 6); if (GFX.shake < 0.003) GFX.shake = 0;
-    wpnBarTick(); wpnGuard(); ambushTick(rdt); evTick(rdt); goreTrail(); goreFlies(dt); goreBinOoze(dt); goreOrgansUpdate(dt); goreUltraTick(rdt, dt); goreUltra2Tick(rdt, dt); GFX.rdt = rdt; goreDrawScreen(rdt);
+    wpnBarTick(); wpnGuard(); ambushTick(rdt); evTick(rdt); goreTrail(); goreFlies(dt); goreBinOoze(dt); goreOrgansUpdate(dt); goreUltraTick(rdt, dt); goreUltra2Tick(rdt, dt); GFX.rdt = rdt; goreDrawScreen(rdt); mobTick();
   } catch (e) { if (!GFX.err) { GFX.err = 1; console.warn('gore', e); } }
 }
+// ===== phone: picture quality that follows the device, vibration, a safe stop when a call comes in, the back button =====
+const MOB = { q: 1, sum: 0, n: 0, wait: 180, before: 0, stop: false, last: 0, hold: false, el: null, sh: 0, vib: true, vt: 0 };
+try { MOB.vib = localStorage.getItem('bp.vib') !== '0'; MOB.q = clamp(parseFloat(localStorage.getItem('bp.q')) || 1, 0.5, 1); if (MOB.q < 1) MOB.q = Math.min(1, MOB.q / 0.84); } catch (e) { } // one notch better than last time, in case it was only a bad day
+function mobDpr() { return Math.max(1, Math.min(2, window.devicePixelRatio || 1) * MOB.q); }
+function mobApply() { // only the resolution: nothing on the table may move
+  const w = Math.max(1, stageEl.clientWidth), h = Math.max(1, stageEl.clientHeight);
+  renderer.setPixelRatio(mobDpr()); renderer.setSize(w, h, false);
+  if (OV.r) { OV.r.setPixelRatio(mobDpr()); OV.sw = 0; }
+  try { localStorage.setItem('bp.q', String(MOB.q)); } catch (e) { }
+}
+function mobQuality(ms) { // ms between two real frames; steps down while that helps, and takes the step back when it does not (battery saver runs at 30)
+  if (MOB.stop || !(ms > 0) || ms > 1000) return;
+  if (MOB.wait > 0) { MOB.wait--; return; }
+  MOB.sum += Math.min(ms, 120); if (++MOB.n < 90) return;
+  const avg = MOB.sum / MOB.n; MOB.sum = MOB.n = 0;
+  if (MOB.before) { if (avg > MOB.before * 0.93) { MOB.q = Math.min(1, MOB.q / 0.84); MOB.stop = true; mobApply(); return; } MOB.before = 0; }
+  if (avg > 21.5 && mobDpr() > 1) { MOB.before = avg; MOB.q *= 0.84; MOB.wait = 20; mobApply(); }
+}
+function mobBuzz(ms) {
+  if (!MOB.vib || !navigator.vibrate) return; const t = performance.now(); if (t < MOB.vt) return; MOB.vt = t + (Array.isArray(ms) ? 160 : ms + 45);
+  try { navigator.vibrate(ms); } catch (e) { }
+}
+function mobTick() { // every blow that shakes the picture shakes the hand too
+  const d = GFX.shake - MOB.sh; MOB.sh = GFX.shake;
+  if (d > 0.1) mobBuzz(d > 1.4 ? [70, 40, 120] : Math.round(clamp(10 + d * 45, 12, 75)));
+}
+function mobBusy() { return OV.mode === 'notice' || OV.mode === 'ambush' || !!OV.ret || !!EV.cur; }
+function mobHold() { // the scenes cannot be paused from the menu, so they stop here and wait for a finger
+  if (MOB.hold) return; MOB.hold = true; SND.suspend();
+  if (!MOB.el) {
+    const d = MOB.el = document.createElement('div'); d.id = 'mobHold'; d.setAttribute('role', 'button');
+    d.style.cssText = 'position:fixed;inset:0;z-index:70;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(6,2,2,.82);color:#fff;font:900 30px/1.1 system-ui,sans-serif;text-align:center;touch-action:none';
+    d.innerHTML = '<div style="color:#ff2b2b;letter-spacing:.05em">PAUSE</div><div style="font:700 16px/1.3 system-ui,sans-serif;color:#e9dcdc">Tippen zum Weiterspielen</div>';
+    for (const ev of ['pointerdown', 'pointerup', 'pointermove', 'touchstart']) d.addEventListener(ev, e => { e.stopPropagation(); });
+    d.addEventListener('click', e => { e.stopPropagation(); mobRelease(); });
+    document.body.appendChild(d);
+  }
+  MOB.el.style.display = 'flex';
+}
+function mobRelease() { if (!MOB.hold) return; MOB.hold = false; MOB.el.style.display = 'none'; last = performance.now(); OV.last = 0; MOB.wait = 60; SND.unlock(); }
+document.addEventListener('visibilitychange', () => { MOB.wait = 90; MOB.sum = MOB.n = 0; if (document.hidden && mobBusy()) mobHold(); else if (!document.hidden && MOB.hold) SND.suspend(); });
+// the back button of the phone (the app asks here first); 'exit' = nothing left to close
+window.__back = () => {
+  try {
+    if (PaperDoor.inside) { PaperDoor.out(); return ''; }
+    if (MOB.hold) return 'exit';
+    if (mobBusy()) { mobHold(); return ''; }
+    if ($('#pickDlg').classList.contains('open')) { closePicker(); return ''; }
+    if ($('#redoDlg').classList.contains('open')) { closeModals(); if (G.paused) $('#pauseDlg').classList.add('open'); return ''; }
+    if (G.mode === 'title' || G.paused || $('#clearDlg').classList.contains('open')) return 'exit';
+    if (G.cut && G.cut.mode !== 'anim' && !G.rescue) { exitCutMode(); return ''; }
+    pauseGame(); return G.paused ? '' : 'exit';
+  } catch (e) { return 'exit'; }
+};
+{ // vibration on/off in the pause menu
+  const l = document.createElement('label'); l.className = 'language-setting'; l.id = 'vibSetting';
+  const s = document.createElement('span'); s.textContent = 'Vibration'; const c = document.createElement('input'); c.type = 'checkbox'; c.checked = MOB.vib; c.style.cssText = 'width:26px;height:26px;margin:0;accent-color:#c2452c';
+  c.addEventListener('change', () => { MOB.vib = c.checked; try { localStorage.setItem('bp.vib', c.checked ? '1' : '0'); } catch (e) { } MOB.vt = 0; mobBuzz(35); });
+  l.append(s, c); if (navigator.vibrate) $('#pauseDlg .language-setting').after(l);
+}
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist().catch(() => { }); } catch (e) { }
 boot(await openClearRecord());
 warmBoardOverlays();
 $('#startBtn').disabled = false;

@@ -312,6 +312,7 @@ header.long-level #levelLabel{white-space:nowrap}
       <option value="auto" data-i18n="settings.auto">브라우저 언어</option>
       <option value="ko" lang="ko">한국어</option>
       <option value="ja" lang="ja">日本語</option>
+      <option value="de" lang="de">Deutsch</option>
       <option value="en" lang="en">English</option>
       <option value="zh-Hans" lang="zh-Hans">简体中文</option>
       <option value="zh-Hant" lang="zh-Hant">繁體中文</option>
@@ -339,6 +340,7 @@ header.long-level #levelLabel{white-space:nowrap}
       <option value="auto" data-i18n="settings.auto">브라우저 언어</option>
       <option value="ko" lang="ko">한국어</option>
       <option value="ja" lang="ja">日本語</option>
+      <option value="de" lang="de">Deutsch</option>
       <option value="en" lang="en">English</option>
       <option value="zh-Hans" lang="zh-Hans">简体中文</option>
       <option value="zh-Hant" lang="zh-Hant">繁體中文</option>
@@ -13925,9 +13927,87 @@ const blockPuzzleMessages = {
 
 </script>
 <script>
+blockPuzzleMessages.de = {
+  "game.title": "Block Puzzle UTOPIA",
+  "settings.effects": "Grafikstil",
+  "settings.classic": "Klassisch",
+  "settings.current": "Aktuell",
+  "settings.language": "Sprache",
+  "settings.auto": "Automatisch",
+  "level": "Level {level}",
+  "start": "Start",
+  "continueLevel": "Weiter mit Level {level}",
+  "pause": "Pause",
+  "resume": "Weiter",
+  "restart": "Level neu starten",
+  "replay": "Altes Level spielen",
+  "pianoCredit": "Klavierklänge: Salamander Grand Piano V3 (Alexander Holm, CC BY 3.0)",
+  "restartPrompt": "Level neu starten?",
+  "startOver": "Von vorn",
+  "levelClear": "Level geschafft",
+  "nextLevel": "Nächstes Level",
+  "back": "Zurück",
+  "reload": "Neu laden",
+  "undo": "Letzten Zug zurück",
+  "sound": "Ton",
+  "mute": "Ton aus",
+  "unmute": "Ton an",
+  "arcade": "Hyeomgyu Arcade",
+  "hint": "Tipp",
+  "cut": "Mit dem Hammer reparieren",
+  "cutsLeft": "noch {count}",
+  "cutLabel": "Mit dem Hammer reparieren, noch {count}",
+  "saveUnconfirmed": "Level {level} · Speichern konnte nicht bestätigt werden.",
+  "no3d": "Dieses Gerät kann die 3D-Grafik nicht anzeigen.",
+  "hint.fillFirst": "Füll erst das Brett, ohne Lücken.",
+  "hint.adjust": "Schieb ihn ein Stück weiter.",
+  "hint.dragToBin": "Zieh die nutzlosen Blöcke in die Tonne.",
+  "hint.move": "Tipp auf ein Feld zum Verschieben oder daneben zum Wegnehmen.",
+  "hint.place": "Tipp auf ein Feld, um den Block hinzulegen.",
+  "hint.noFit": "Passt da nicht hin.",
+  "hint.occupied": "Auf dem alten Platz liegt schon einer.",
+  "hint.undoMove": "Block liegt wieder am alten Platz.",
+  "hint.undoPlace": "Block wieder vom Brett genommen.",
+  "hint.alreadyCut": "Den hast du schon zerlegt.",
+  "hint.chooseCut": "Wähl ein Opfer.",
+  "hint.cutAcross": "Zieh die Linie ganz durch den Block.",
+  "hint.cutIntro": "Reparier das Brett mit dem Hammer, damit alle passen.",
+  "hint.discard": "Wirf die nutzlosen Blöcke in die Tonne.",
+  "hint.aim": "Zieh eine Linie, wo du schneiden willst. Es gibt kein Zurück.",
+  "hint.guideCut": "Tipp auf die Schere und schneid an der Linie.",
+  "hint.guidePlace": "Leg den leuchtenden Block in den Umriss.",
+  "hint.guideRemove": "Nimm den leuchtenden Block erst mal weg.",
+  "hint.fill": "Zieh die Blöcke aufs Brett, ohne Lücken.",
+  "hint.stuck": "So geht das Brett nicht auf. Starte neu.",
+  "hint.unknown": "Dafür gibt es keinen Tipp.",
+  "hint.noCuts": "Keine Reparaturen mehr in diesem Level.",
+  "bin.name": "Tonne",
+  "binLevel": "Tonne · Level {level}",
+  "rescue.title": "Füll das Brett, ohne Lücken.",
+  "rescue.ask": "Füll das Brett mit so vielen Blöcken wie möglich.",
+  "rescue.saved": "Benutzte Blöcke",
+  "rescue.more": "Brett voll. Es fehlen noch {n} Blöcke.",
+  "rescue.fullStuck": "Brett voll, aber es fehlen {n} Blöcke. Starte neu.",
+  "rescue.stuck": "So schaffst du es nicht mehr. Starte neu.",
+  "rescue.samePiece": "Teile vom selben Block zählen als einer.",
+  "rescue.broken": "Auf kaputte Felder passt nichts.",
+  "bin.enter": "In die Tonne",
+  "bin.up": "Wieder nach oben",
+  "bin.down": "Runter in die Tonne",
+  "rescue.sameFull": "Teile eines Blocks zählen als einer. Es fehlen noch {n}.",
+  "rescue.sameStuck": "Teile eines Blocks zählen als einer. Es fehlen {n}. Starte neu.",
+  "bin.skip": "Überspringen",
+  "game.base": "Block Puzzle",
+  "rv.title": "Block Puzzle UTOPIA",
+  "rv.piece": "Platz schaffen",
+  "rv.edge": "Tipp auf ein Feld zum Raushebeln. Es gibt kein Zurück.",
+  "rv.join": "Tipp dahin, wo Platz sein soll.",
+  "rv.move": "Nimm erst den Block vom Rand.",
+  "rv.bin": "Hier ist Platz für alle!"
+};
 const gameText = createGameI18n({
   messages: blockPuzzleMessages,
-  fallback: 'ko',
+  fallback: 'en',
   storageKey: 'bp.utopia.language',
   aliases: { zh: 'zh-Hans', 'zh-TW': 'zh-Hant', 'zh-HK': 'zh-Hant', 'zh-MO': 'zh-Hant' }
 });
