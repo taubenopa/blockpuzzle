@@ -25493,11 +25493,12 @@ function goreHudTick() {
   if (!BLUT.hud) return;
   if (!gHud) {
     gHud = document.createElement('div'); gHud.id = 'goreHud';
-    gHud.style.cssText = 'position:absolute;right:10px;top:10px;z-index:4;pointer-events:none;display:flex;gap:10px;padding:5px 10px;border-radius:12px;background:rgba(14,10,10,.72);color:#f1e6e6;font:700 12px/1.2 system-ui,sans-serif;letter-spacing:.02em;transition:top .2s';
+    gHud.style.cssText = 'position:absolute;right:10px;top:10px;z-index:4;pointer-events:none;display:flex;gap:10px;padding:5px 10px;border-radius:12px;background:rgba(14,10,10,.72);color:#f1e6e6;font:700 12px/1.2 system-ui,sans-serif;letter-spacing:.02em;transition:top .2s,opacity .8s';
     stageEl.appendChild(gHud);
   }
   const txt = `💀 ${GSTAT.kills}   🩸 ${GSTAT.liters.toFixed(1).replace('.', ',')} L`; if (gHud.textContent !== txt) gHud.textContent = txt;
   const top = wpnBar && wpnBar.style.display !== 'none' ? (wpnBar.offsetHeight + 16) + 'px' : '10px'; if (gHud.style.top !== top) gHud.style.top = top;
+  const op = OV.mode === 'notice' || OV.mode === 'ambush' ? '0' : '1'; if (gHud.style.opacity !== op) gHud.style.opacity = op;
   const show = G.mode === 'play' && !G.rescue ? 'flex' : 'none'; if (gHud.style.display !== show) gHud.style.display = show;
 }
 function goreCount(liters) { if (G.rescue) return; GSTAT.kills++; GSTAT.liters += liters; try { localStorage.setItem('bp.goreStats', JSON.stringify(GSTAT)); } catch (e) { } }
@@ -25601,7 +25602,7 @@ function goreKillCamApply(rdt) { // around the render only; the game's own camer
   if (flat < 1e-4) c.x += 0.01;
   camera.lookAt(a); return true;
 }
-function goreKillCamRestore() { camera.position.copy(KCAM.pos); camera.quaternion.copy(KCAM.q); }
+function goreKillCamRestore() { camera.position.copy(KCAM.pos); camera.quaternion.copy(KCAM.q); if (KCAM.near != null) { camera.near = KCAM.near; KCAM.near = null; camera.updateProjectionMatrix(); } camera.updateMatrixWorld(); }
 
 // ---- blood on the interface itself: small dried splats over the edges, the header and the buttons, until the game is restarted ----
 const UIB = { cv: null, ctx: null, list: [], w: 0, h: 0 };
@@ -25791,13 +25792,15 @@ function ovLoop(now) {
     const sel = OV.items[wpnSel]; if (sel) { OV.ring.visible = true; OV.ring.position.x = sel.home.x; OV.ring.position.z = sel.home.z; OV.ring.material.opacity = 0.55 + 0.2 * Math.sin(OV.t * 5); }
     const nm = WPN_LABEL(wpnSel)[1]; if (OV.label.textContent !== nm) OV.label.textContent = nm;
   } else if (OV.mode === 'ambush') ambushUpdate(dt);
-  else if (OV.mode === 'notice') { ambushNotice(dt); OV.raf = requestAnimationFrame(ovLoop); return; }
+  else if (OV.mode === 'notice') { ambushNotice(dt); if (OV.mode !== 'off') OV.raf = requestAnimationFrame(ovLoop); return; }
   if (OV.mode === 'off') return;
   OV.r.render(OV.scene, OV.cam);
   OV.raf = requestAnimationFrame(ovLoop);
 }
 function ovRun() { if (!OV.raf) { OV.last = 0; OV.raf = requestAnimationFrame(ovLoop); } }
 function ovReset() { // every tool back in its place, nothing held
+  for (const k of WPN_ORDER) { OV.items[k].lay.rotation.set(0, 0, 0); OV.items[k].model.rotation.set(...TABLE_LAY[k]); }
+  for (const k of WPN_ORDER) { const it = OV.items[k]; if (it.base) { it.home.copy(it.base); const q = OV.hits.find(x => x.userData.k === k); q.position.x = it.home.x; q.position.z = it.home.z; } }
   for (const k of WPN_ORDER) { const it = OV.items[k]; if (it.hold.parent !== OV.scene) OV.scene.attach(it.hold); it.hold.position.copy(it.home); it.hold.rotation.set(0, 0, 0); it.hold.scale.setScalar(1); it.hold.visible = true; }
 }
 // the picker: same rules as the old strip, shown while choosing a block to cut
@@ -25810,6 +25813,92 @@ function tableTick() {
   wpnBar = OV.el; return true;
 }
 
+// ===== the way in and out, with no cut: down into its pupil and out into the dark room; back through a curtain of blood =====
+function ambDom() {
+  if (OV.dark) return;
+  const mk = (css) => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;pointer-events:none;' + css; document.body.appendChild(d); return d; };
+  OV.dark = mk('inset:0;z-index:23;opacity:0');
+  OV.block = mk('inset:0;z-index:24;display:none;touch-action:none'); OV.block.style.pointerEvents = 'auto';
+  for (const ev of ['pointerdown', 'pointerup', 'pointermove', 'click', 'touchstart']) OV.block.addEventListener(ev, e => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); }, { passive: false });
+  OV.txt = mk('z-index:27;left:0;right:0;top:13%;text-align:center;font:900 24px/1.1 system-ui,sans-serif;letter-spacing:.03em;color:#ff2b2b;text-shadow:0 0 18px rgba(255,0,0,.55),0 2px 4px #000;opacity:0;transition:opacity .15s');
+  OV.bar = mk('z-index:27;left:12%;right:12%;top:calc(13% + 36px);height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden;opacity:0'); OV.bar.innerHTML = '<div style="height:100%;width:100%;background:linear-gradient(90deg,#ff2020,#ff8a3a)"></div>';
+  OV.black = mk('inset:0;z-index:60;background:#000;opacity:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#e01818;font:900 40px/1 system-ui,sans-serif;letter-spacing:.06em');
+  OV.cover = document.createElement('div'); OV.cover.style.cssText = 'position:absolute;inset:0;background:#1e1510;pointer-events:none;opacity:0'; OV.el.appendChild(OV.cover);
+  const cc = document.createElement('canvas'); cc.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:31;display:none'; document.body.appendChild(cc); OV.cc = cc;
+}
+function ambWarm() { // during the intro, so nothing stutters later
+  if (OV.warm || !ovInit()) return; OV.warm = true;
+  try { ambDom(); OV.amb = null; const A = ambushBuild('#888888'); OV.cam.position.set(0, 2, 5); OV.cam.lookAt(0, 0.5, 0); OV.r.setSize(64, 64, false); OV.sw = 0; OV.r.render(OV.scene, OV.cam); OV.scene.remove(A.fig, A.lamp, A.lamp.target); } catch (e) { console.warn('warm', e); }
+}
+// the gun and the axe have to be in reach, whatever the shape of the screen
+function ambLayout() {
+  const put = (k, x, z) => { const it = OV.items[k]; it.base = it.base || it.home.clone(); it.home.set(x, 0, z); it.hold.position.copy(it.home); const h = OV.hits.find(q => q.userData.k === k); h.position.x = x; h.position.z = z; };
+  put('axe', -0.42, 0.85); put('gun', 0.5, 0.55); put('shotgun', -1.6, 0.62);
+}
+function ambCam(A, dt) { // the seat at the table; it keeps gliding forward out of the dive and comes to rest
+  const cam = OV.cam, back = cam.aspect < 0.75 ? 1.3 : 1.06; A.gl = (A.gl ?? 1) * Math.exp(-dt * 1.7);
+  cam.fov = 46; cam.position.set(Math.sin(A.t * 0.9) * 0.012, 1.75 * back - 0.1 + A.gl * 0.5, 3.5 * back + A.gl * 3.2); cam.lookAt(0, lerp(0.6, 0.35, back - 1), -0.9); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+}
+const LAMP_STEPS = [[0.45, 0], [0.52, 0.7], [0.68, 0.06], [0.74, 0.85], [0.98, 0.2], [1.05, 0.95], [1.14, 0.5], [9e9, 1]]; // a bulb that does not want to come on
+function ambLamp(A) {
+  const i = LAMP_STEPS.findIndex(s => A.t < s[0]); if (i !== A.ls) { A.ls = i; const v = LAMP_STEPS[i][1]; if (i === 1) SND.goreClick && SND.goreClick(); if (v > 0.3) SND.goreBuzz && SND.goreBuzz(100, 0.5 * v, 0.08); }
+  OV.cover.style.opacity = String((1 - 0.07 * smooth(clamp(A.t / 0.42))) * (1 - LAMP_STEPS[i][1]));
+}
+function ambDark(k, x, y) { // the world closes in around it
+  const M = Math.max(innerWidth, innerHeight), r1 = lerp(1.25, 0.5, k) * M;
+  OV.dark.style.opacity = k > 0.004 ? '1' : '0';
+  OV.dark.style.background = `radial-gradient(circle at ${x.toFixed(1)}px ${y.toFixed(1)}px,rgba(7,1,2,0) ${(r1 * 0.22).toFixed(1)}px,rgba(7,1,2,${(0.62 * k).toFixed(3)}) ${(r1 * 0.55).toFixed(1)}px,rgba(5,1,2,${(0.96 * k).toFixed(3)}) ${r1.toFixed(1)}px)`;
+}
+const DIVE = 1.8;
+// the game's own camera, moved for this one render only: pushing in while it talks, then all the way into the eye; and pulling back out afterwards
+function goreNoticeCam() {
+  const A = OV.amb, R = OV.ret, on = A && (OV.mode === 'notice' || A.phase === 'dive'), p = on ? A.p : R && R.p;
+  if (!p || !p.m || !p.m.root) return false;
+  KCAM.pos.copy(camera.position); KCAM.q.copy(camera.quaternion); KCAM.near = camera.near;
+  const rc = canvas.getBoundingClientRect(), tgt = p.m.root.getWorldPosition(V3()), k = on ? 0.6 * smooth(A.pk || 0) : 0.6 * (1 - smooth(clamp(R.t / 2.8)));
+  if (p.m.face) p.m.face.getWorldPosition(tgt);
+  const fwd = V3(0, 0, -1).applyQuaternion(camera.quaternion), up = V3(0, 1, 0).applyQuaternion(camera.quaternion), look = camera.position.clone().addScaledVector(fwd, camera.position.distanceTo(tgt));
+  camera.position.lerp(tgt, k); look.lerp(tgt, smooth(clamp(k / 0.42))); camera.lookAt(look);
+  let r = 0, at = tgt;
+  if (on && A.phase === 'dive') {
+    const pu = p.m.pupils && p.m.pupils[0], th = Math.tan(camera.fov * Math.PI / 360), H = rc.height, rW = pu ? pu.d.getWorldScale(V3()).x : 0.05;
+    at = pu ? pu.g.getWorldPosition(V3()) : tgt;
+    if (!A.d0) { const o = camera.position.clone().sub(at); A.d0 = o.length(); A.o0 = o.normalize(); A.l0 = camera.position.clone().addScaledVector(V3(0, 0, -1).applyQuaternion(camera.quaternion), A.d0).sub(at); A.u0 = V3(0, 1, 0).applyQuaternion(camera.quaternion); }
+    const u = clamp(A.dv / DIVE), bq = p.m.body.getWorldQuaternion(new THREE.Quaternion()), N = V3(0, 1, 0).applyQuaternion(bq), U = V3(0, 0, -1).applyQuaternion(bq), s = smooth(clamp(u * 1.25));
+    const d1 = rW / th * (H / 2) / (Math.hypot(innerWidth, innerHeight) * 0.75), d = A.d0 * Math.pow(d1 / A.d0, Math.pow(u, 1.55)); // the same step in scale every moment, slowly at first
+    camera.position.copy(at).addScaledVector(A.o0.clone().lerp(N, s).normalize(), d);
+    camera.up.copy(A.u0).lerp(U, s).normalize(); camera.lookAt(at.clone().addScaledVector(A.l0, d / A.d0 * (1 - s))); camera.up.set(0, 1, 0);
+    r = rW / (d * th) * H / 2;
+  }
+  camera.near = Math.min(KCAM.near, Math.max(0.004, camera.position.distanceTo(at) * 0.35)); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  const q = at.clone().project(camera), x = rc.left + (q.x + 1) / 2 * rc.width, y = rc.top + (1 - q.y) / 2 * rc.height;
+  if (on) {
+    const b = tgt.clone().add(V3(0, 0, -0.55 * Math.max(0.6, p.face ? p.face.w * p.m.root.scale.x : 1))).project(camera); A.sx = rc.left + (b.x + 1) / 2 * rc.width; A.sy = rc.top + (1 - b.y) / 2 * rc.height;
+    ambDark(A.dk || 0, x, y);
+    if (A.phase === 'dive') { OV.el.style.clipPath = `circle(${r.toFixed(2)}px at ${x.toFixed(2)}px ${y.toFixed(2)}px)`; OV.el.style.opacity = String(smooth(clamp((r - 3) / 16))); }
+  } else ambDark(0.85 * (1 - smooth(clamp((R.t - 0.3) / 2.3))), x, y);
+  return true;
+}
+// the curtain: k 0..1 runs down over everything; then it drains away downwards
+function ambCurtain(drain, k) {
+  const cc = OV.cc, W = innerWidth, H = innerHeight, dpr = Math.min(2, devicePixelRatio || 1), c = cc.getContext('2d');
+  if (cc.width !== Math.round(W * dpr) || cc.height !== Math.round(H * dpr)) { cc.width = Math.round(W * dpr); cc.height = Math.round(H * dpr); }
+  cc.style.display = 'block'; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  if (!OV.cd || !drain && k < 0.03) { const n = Math.max(12, Math.round(W / 26)); OV.cd = Array.from({ length: n + 1 }, (_, i) => ({ a: (i % 2 ? 0.02 : 0.2) + Math.random() * 0.26, b: (i % 2 ? 0.2 : 0.02) + Math.random() * 0.26, w: rand(2, 6), l: rand(50, 190) })); }
+  const n = OV.cd.length - 1, Y = OV.cd.map(q => { const v = clamp(k * 1.5 - (drain ? q.b : q.a)); return -24 + (H + 60) * Math.pow(v, drain ? 1.9 : 1.6); }), X = i => i / n * W;
+  const edge = () => { c.moveTo(-4, Y[0]); for (let i = 0; i < n; i++) c.quadraticCurveTo(X(i), Y[i], (X(i) + X(i + 1)) / 2, (Y[i] + Y[i + 1]) / 2); c.lineTo(W + 4, Y[n]); };
+  const g = c.createLinearGradient(0, 0, W, 0); g.addColorStop(0, '#430208'); g.addColorStop(0.35, '#5e040c'); g.addColorStop(0.6, '#4c030a'); g.addColorStop(1, '#3a0207');
+  c.fillStyle = g; c.beginPath(); edge(); c.lineTo(W + 4, drain ? H + 10 : -30); c.lineTo(-4, drain ? H + 10 : -30); c.closePath(); c.fill();
+  if (drain) for (let i = 0; i <= n; i++) { const q = OV.cd[i], y = Y[i]; if (y < -10) continue; const l = q.l * clamp(y / 160); c.beginPath(); c.moveTo(X(i) - q.w, y + 14); c.quadraticCurveTo(X(i), y - l * 0.4, X(i), y - l); c.quadraticCurveTo(X(i), y - l * 0.4, X(i) + q.w, y + 14); c.fill(); }
+  c.lineJoin = 'round'; c.strokeStyle = 'rgba(150,14,26,.75)'; c.lineWidth = 3; c.beginPath(); edge(); c.stroke();
+  c.save(); c.translate(0, drain ? 5 : -6); c.strokeStyle = 'rgba(255,190,190,.22)'; c.lineWidth = 1.5; c.beginPath(); edge(); c.stroke(); c.restore();
+}
+function ambReturnTick(dt) { // after the table: the blood runs off, the view draws back, the music finds its way in again
+  const R = OV.ret; if (!R) return; R.t += dt;
+  if (R.t < 1.7) ambCurtain(true, clamp((R.t - 0.15) / 1.5)); else if (OV.cc.style.display !== 'none') OV.cc.style.display = 'none';
+  if (R.t > 1.9) OV.block.style.display = 'none';
+  if (R.t > 2.8) { OV.ret = null; OV.dark.style.opacity = '0'; }
+}
 // ===== LEVEL 10: one of the blocks works out what this game is =====
 MOODS.terror = { eyes: 'wide', brows: 'worry', mouth: 'wavyOpen', blush: 0, pale: 0.6, tears: 1, sweat: 1, pupil: 0.42 };
 MOODS.terrorBeg = { ...MOODS.beg, pale: 0.55, tears: 1, sweat: 1, pupil: 0.5 };
@@ -25819,9 +25908,9 @@ const AMB_LINES_TABLE = [['…', 0.3, 1], ['ES TUT MIR LEID!!', 0.2, 1]];
 // a speech bubble over the play area, typed out a letter at a time with chatter for each one
 function ambBubble() {
   if (!OV.bub) {
-    const b = document.createElement('div'); b.style.cssText = 'position:absolute;z-index:27;left:0;top:0;max-width:72%;padding:9px 13px;border-radius:16px;background:#fff;color:#1d1412;font:800 15px/1.25 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.3);transform:translate(-50%,-100%);pointer-events:none;display:none;white-space:pre-wrap';
+    const b = document.createElement('div'); b.style.cssText = 'position:fixed;z-index:27;left:0;top:0;width:max-content;max-width:72vw;box-sizing:border-box;padding:9px 13px;border-radius:16px;background:#fff;color:#1d1412;font:800 15px/1.25 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.3);transform:translate(-50%,-100%);pointer-events:none;display:none;white-space:pre-wrap';
     const tail = document.createElement('div'); tail.style.cssText = 'position:absolute;left:50%;bottom:-8px;width:16px;height:16px;background:#fff;transform:translateX(-50%) rotate(45deg);border-radius:3px';
-    const txt = document.createElement('span'); b.append(tail, txt); stageEl.appendChild(b); OV.bub = b; OV.bubTxt = txt;
+    const txt = document.createElement('span'); b.append(tail, txt); document.body.appendChild(b); OV.tail = tail; OV.bub = b; OV.bubTxt = txt;
   }
   return OV.bub;
 }
@@ -25830,7 +25919,8 @@ function ambSayUpdate(S, dt, x, y) { // returns true when every line has been sa
   const b = ambBubble();
   if (S.done) { b.style.display = 'none'; return true; }
   const [text, pause, panic] = S.lines[S.li];
-  b.style.display = 'block'; b.style.left = x + 'px'; b.style.top = y + 'px';
+  b.style.display = 'block'; const hw = b.offsetWidth / 2 + 10, bx = clamp(x, hw, Math.max(hw, innerWidth - hw)); y = Math.max(y, b.offsetHeight + 12);
+  b.style.left = bx + 'px'; b.style.top = y + 'px'; OV.tail.style.left = `calc(50% + ${(x - bx).toFixed(1)}px)`;
   b.style.transform = `translate(-50%,-100%) translate(${(Math.random() - 0.5) * 4 * panic}px,${(Math.random() - 0.5) * 3 * panic}px)`; // it shakes with it
   b.style.fontSize = (15 + panic * 4) + 'px'; b.style.color = panic > 0.95 ? '#9b0b10' : '#1d1412';
   if (S.ci < text.length) {
@@ -25843,8 +25933,7 @@ function ambSayUpdate(S, dt, x, y) { // returns true when every line has been sa
   }
   return false;
 }
-function ambStagePos(v) { const s = screenOf(v), r = stageEl.getBoundingClientRect(); return [s.x - r.left, s.y - r.top]; }
-function ambOvPos(v) { const q = v.clone().project(OV.cam), r = OV.cv.getBoundingClientRect(), st = stageEl.getBoundingClientRect(); return [r.left - st.left + (q.x + 1) / 2 * r.width, r.top - st.top + (1 - q.y) / 2 * r.height]; }
+function ambOvPos(v) { const q = v.clone().project(OV.cam), r = OV.cv.getBoundingClientRect(); return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height]; }
 
 // the same block, standing behind the table: its own colour, its own face, wide with fear
 function mkFigureFace(col) {
@@ -25859,7 +25948,7 @@ function ambushBuild(col) {
   const face = mkFigureFace(col); face.encoding = THREE.sRGBEncoding;
   const skin = new THREE.MeshStandardMaterial({ color: col, roughness: 0.55 }), meat = new THREE.MeshStandardMaterial({ map: GORE_RAW_TEX, roughness: 0.2 });
   for (const sd of [-1, 1]) {
-    const f = face.clone(); f.needsUpdate = true; f.repeat.set(0.5, 1); f.offset.set(sd < 0 ? 0 : 0.5, 0);
+    const f = face.clone(); f.needsUpdate = true; f.repeat.set(0.5, 1.3 / 1.5); f.offset.set(sd < 0 ? 0 : 0.5, 0.1 / 1.5);
     const fm = new THREE.MeshStandardMaterial({ map: f, roughness: 0.5 });
     const mats = sd < 0 ? [meat, skin, skin, skin, fm, skin] : [skin, meat, skin, skin, fm, skin];
     const h = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.3, 0.95), mats); h.castShadow = true;
@@ -25879,27 +25968,28 @@ function ambushStart(p) {
   if (!p) return;
   if (G.cut && G.cut.mode !== 'anim') exitCutMode();
   ovReset(); if (OV.amb) ambushClear();
-  if (!OV.block) { OV.block = document.createElement('div'); OV.block.style.cssText = 'position:absolute;inset:0;z-index:24;display:none'; for (const ev of ['pointerdown', 'pointerup', 'pointermove', 'click']) OV.block.addEventListener(ev, e => { e.stopPropagation(); e.preventDefault(); }); stageEl.appendChild(OV.block); }
-  OV.block.style.display = 'block'; // nothing can be touched while this plays
+  ambDom(); OV.ret = null; OV.block.style.display = 'block'; // nothing can be touched while this plays
   OV.amb = { p, t: 0, phase: 'notice', S: {}, fx: [], window: BLUT.ambushTime || 1.5, col: '#' + new THREE.Color(PALETTE[p.color]).getHexString() };
   setMood(p, 'startle'); p.tmpUntil = 0; p.contort = 0.6; p.contortHold = G.time + 0.3; SND.gasp && SND.gasp(p);
   ambSayStart(OV.amb.S, AMB_LINES_NOTICE, p);
+  MOODS.terror.pupil = 0.42; Object.assign(OV.amb, { pk: 0, dk: 0, still: 0, beat: 0 });
+  Object.assign(OV.amb, ambushBuild(OV.amb.col)); // everything for the room is ready before it is needed
   OV.mode = 'notice'; ovRun();
 }
-function ambushToTable() { // a cut to black, then the table
-  const A = OV.amb;
-  Object.assign(A, ambushBuild(A.col), { t: 0, phase: 'enter' });
-  OV.mode = 'ambush'; OV.scene.background = new THREE.Color(0x070404); OV.key.intensity = 0.35; OV.ring.visible = false;
-  OV.el.style.cssText = 'position:absolute;inset:0;z-index:25;display:block;overflow:hidden;background:#070404;touch-action:none;border-radius:0';
-  OV.label.textContent = ''; OV.hint.textContent = '';
-  if (!OV.txt) { OV.txt = document.createElement('div'); OV.txt.style.cssText = 'position:absolute;z-index:27;left:0;right:0;top:9%;text-align:center;font:900 24px/1.1 system-ui,sans-serif;letter-spacing:.03em;color:#ff2b2b;text-shadow:0 0 18px rgba(255,0,0,.55),0 2px 4px #000;pointer-events:none;opacity:0;transition:opacity .15s'; stageEl.appendChild(OV.txt);
-    OV.bar = document.createElement('div'); OV.bar.style.cssText = 'position:absolute;z-index:27;left:12%;right:12%;top:calc(9% + 36px);height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden;opacity:0;pointer-events:none'; OV.bar.innerHTML = '<div style="height:100%;width:100%;background:linear-gradient(90deg,#ff2020,#ff8a3a)"></div>'; stageEl.appendChild(OV.bar);
-    OV.black = document.createElement('div'); OV.black.style.cssText = 'position:absolute;inset:0;z-index:28;background:#000;opacity:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#e01818;font:900 40px/1 system-ui,sans-serif;letter-spacing:.06em'; stageEl.appendChild(OV.black); }
-  OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; OV.black.innerHTML = ''; OV.black.style.transition = 'none'; OV.black.style.opacity = 1;
-  requestAnimationFrame(() => { OV.black.style.transition = 'opacity .5s'; OV.black.style.opacity = 0; });
-  goreCanvas(); GFX.cv.style.zIndex = '26';
-  G.paused = true; OV.block.style.display = 'none';
-  SND.goreBoom && SND.goreBoom(0.3);
+function ambushDive() { // the room is already there, inside the pupil
+  const A = OV.amb; Object.assign(A, { phase: 'dive', dv: 0, t: 0, gl: 1 }); A.fig.visible = false;
+  OV.mode = 'ambush'; OV.scene.background = new THREE.Color(0x070404); OV.key.intensity = 0.35; OV.ring.visible = false; ambLayout();
+  document.body.appendChild(OV.el);
+  OV.el.style.cssText = 'position:fixed;inset:0;z-index:25;display:block;overflow:hidden;background:#070404;touch-action:none;border-radius:0;pointer-events:none;opacity:0;clip-path:circle(0px at 50% 50%)';
+  OV.cover.style.opacity = 1; OV.label.textContent = ''; OV.hint.textContent = ''; OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; OV.black.style.opacity = 0; OV.black.innerHTML = '';
+  if (OV.bub) OV.bub.style.display = 'none';
+}
+function ambushArrive() { // all black: we are through, and the game behind can stop
+  const A = OV.amb; A.phase = 'dark'; A.t = 0; A.ls = -1;
+  OV.el.style.clipPath = 'none'; OV.el.style.opacity = 1; OV.el.style.pointerEvents = 'auto'; OV.dark.style.opacity = '0'; OV.block.style.display = 'none';
+  goreCanvas(); const y0 = stageEl.getBoundingClientRect().top; for (const q of GFX.splats) q.y += y0; // the blood on the lens now covers the whole screen
+  document.body.appendChild(GFX.cv); GFX.cv.style.position = 'fixed'; GFX.cv.style.zIndex = '26';
+  G.paused = true; SND.goreBoom && SND.goreBoom(0.3);
 }
 function ambushClear() {
   const A = OV.amb; if (!A) return;
@@ -25907,12 +25997,14 @@ function ambushClear() {
   if (OV.bub) OV.bub.style.display = 'none';
   OV.amb = null;
 }
-function ambushEnd() { // back to the game; the block it was lies there dead
+function ambushEnd() { // the screen is full of blood right now: change places behind it
   const p = OV.amb && OV.amb.p;
-  ambushClear(); OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; OV.black.style.opacity = 0; OV.mode = 'off'; OV.el.style.cssText = OV.css0; OV.el.style.display = 'none'; ovReset(); OV.key.intensity = 1.25; OV.scene.background = null;
-  if (GFX.cv) GFX.cv.style.zIndex = '2'; if (OV.block) OV.block.style.display = 'none';
-  G.paused = false; last = performance.now();
-  if (p && p.m) { const d = DYING.find(x => x.q === p) || (DYING.push({ q: p, t: 0, stage: -1, next: 0 }), DYING[DYING.length - 1]); d.t = 31; const w = p.m.root.getWorldPosition(V3()); juiceBurst(w, p.color, 14, 1.2, 0.09); for (let i = 0; i < 6; i++) juiceDrop(w.clone().add(V3(rand(-0.4, 0.4), 0.1, rand(-0.4, 0.4))), p.color, V3(0, -0.5, 0), rand(0.08, 0.12)); }
+  ambushClear(); OV.txt.style.transition = 'none'; OV.txt.style.opacity = 0; OV.txt.style.color = '#ff2b2b'; requestAnimationFrame(() => { OV.txt.style.transition = 'opacity .15s'; }); OV.bar.style.opacity = 0; OV.black.style.opacity = 0; OV.mode = 'off';
+  stageEl.appendChild(OV.el); OV.el.style.cssText = OV.css0; OV.el.style.display = 'none'; OV.cover.style.opacity = 0; ovReset(); OV.key.intensity = 1.25; OV.scene.background = null;
+  if (GFX.cv) { const y0 = stageEl.getBoundingClientRect().top; for (const q of GFX.splats) q.y -= y0; stageEl.appendChild(GFX.cv); GFX.cv.style.position = 'absolute'; GFX.cv.style.zIndex = '2'; }
+  OV.block.style.display = 'block'; G.paused = false; last = performance.now(); SND.music && SND.music.hush && SND.music.hush(false);
+  if (p && p.m) { OV.ret = { p, t: 0 }; ambCurtain(true, 0); setMood(p, 'bleed4'); p.tmpUntil = 0; p.contort = 0; const d = DYING.find(x => x.q === p) || (DYING.push({ q: p, t: 0, stage: 3, next: 0 }), DYING[DYING.length - 1]); d.t = 31; const w = p.m.root.getWorldPosition(V3()); juiceBurst(w, p.color, 14, 1.2, 0.09); for (let i = 0; i < 6; i++) juiceDrop(w.clone().add(V3(rand(-0.4, 0.4), 0.1, rand(-0.4, 0.4))), p.color, V3(0, -0.5, 0), rand(0.08, 0.12)); }
+  else { OV.cc.style.display = 'none'; OV.block.style.display = 'none'; }
 }
 function ambushTap(k) {
   const A = OV.amb; if (!A || A.phase !== 'aim') return;
@@ -25920,41 +26012,44 @@ function ambushTap(k) {
   A.phase = 'chop'; A.ct = 0; OV.txt.style.opacity = 0; OV.bar.style.opacity = 0; if (OV.bub) OV.bub.style.display = 'none';
   const axe = OV.items.axe; A.axeFrom = axe.hold.position.clone();
 }
-const OV_DROP_GEO = new THREE.SphereGeometry(1, 10, 8), OV_DROP_MAT = new THREE.MeshStandardMaterial({ color: 0x4a030a, roughness: 0.08, metalness: 0.15 });
+const OV_DROP_GEO = new THREE.SphereGeometry(1, 10, 8), OV_DROP_MAT = new THREE.MeshStandardMaterial({ color: 0x240104, roughness: 0.12, metalness: 0.1 });
 function ovBlood(A, pos, dir, n, sp, spread) {
   for (let i = 0; i < n; i++) { const m = new THREE.Mesh(OV_DROP_GEO, OV_DROP_MAT); m.scale.setScalar(rand(0.012, 0.032)); m.position.copy(pos); OV.scene.add(m);
     A.fx.push({ m, v: dir.clone().multiplyScalar(sp * rand(0.5, 1.2)).add(V3(rand(-1, 1), rand(-0.2, 1), rand(-1, 1)).multiplyScalar(spread)), rest: false }); }
 }
-// while it talks, the view slowly closes in on it
-function goreNoticeCam() {
-  const A = OV.amb; if (OV.mode !== 'notice' || !A || !A.p.m || !A.p.m.root) return false;
-  KCAM.pos.copy(camera.position); KCAM.q.copy(camera.quaternion);
-  const tgt = A.p.m.root.getWorldPosition(V3()), k = smooth(clamp(A.t / 8)) * 0.58;
-  const fwd = V3(0, 0, -1).applyQuaternion(camera.quaternion), dist = camera.position.distanceTo(tgt), look = camera.position.clone().addScaledVector(fwd, dist);
-  camera.position.lerpVectors(camera.position, tgt, k);
-  camera.lookAt(look.lerp(tgt, Math.min(1, k * 1.7)));
-  return true;
-}
+function ambOthers(p) { for (const q of G.pieces) if (q !== p && q.hasFace && q.m && q.state === 'rack' && !DYING.some(d => d.q === q)) { setMood(q, 'anxious', 0.4); q.look = p.m.root.position; } }
 function ambushNotice(dt) { // still in the game: it trembles in its spot and talks
-  const A = OV.amb, p = A.p; A.t += dt;
-  if (!p.m || !p.m.root) { ambushToTable(); return; }
-  const panic = A.S.lines ? A.S.lines[Math.min(A.S.li, A.S.lines.length - 1)][2] : 0;
-  if (A.t > 0.7) { setMood(p, panic > 0.7 ? 'terrorBeg' : 'terror'); p.tmpUntil = 0; }
+  const A = OV.amb, p = A.p, S = A.S; A.t += dt;
+  if (!p.m || !p.m.root) { ambushClear(); OV.mode = 'off'; OV.block.style.display = 'none'; OV.dark.style.opacity = '0'; SND.music && SND.music.hush && SND.music.hush(false); return; }
+  const L = S.lines, i = Math.min(S.li, L.length - 1), panic = S.done ? 1 : L[i][2], prog = S.done ? 1 : (S.li + S.ci / Math.max(1, L[i][0].length)) / L.length;
+  A.pk += (prog - A.pk) * (1 - Math.exp(-dt * 1.4)); A.dk += ((S.done ? 0.95 : Math.max(0, panic - 0.2) * 0.95) - A.dk) * (1 - Math.exp(-dt * 0.9)); // both only ever creep
+  if (prog > 0.28 && !A.hush) { A.hush = true; SND.music && SND.music.hush && SND.music.hush(true); }
+  p.tmpUntil = 0; p.blinkIn = Math.max(p.blinkIn, 0.4);
+  if (panic > 0.5) ambOthers(p); // the others turn to look
+  if (S.done) { // it goes completely still, and looks straight at you
+    A.still += dt; setMood(p, 'terror'); p.contort = 0; p.contortHold = 0; p.look = KCAM.pos.clone(); MOODS.terror.pupil = lerp(0.42, 0.85, smooth(clamp((A.still - 0.25) / 0.7)));
+    if (A.still > 0.15 && !A.b1) { A.b1 = 1; SND.heartbeat && SND.heartbeat(1.5); } if (A.still > 0.85 && !A.b2) { A.b2 = 1; SND.heartbeat && SND.heartbeat(1.8); }
+    if (A.still > 1.05) { SND.yelp && SND.yelp(p, 2); ambushDive(); }
+    return;
+  }
+  if (A.t > 0.7) setMood(p, panic > 0.7 ? 'terrorBeg' : 'terror');
   p.contort = Math.max(p.contort || 0, 0.15 + panic * 0.5 * Math.random()); p.contortHold = G.time + 0.05;
+  if (panic > 0.5) { A.beat -= dt; if (A.beat <= 0) { A.beat = lerp(1.2, 0.55, panic); SND.heartbeat && SND.heartbeat(0.5 + panic * 0.7); } }
   if (panic > 0.5 && Math.random() < dt * (0.4 + panic)) SND.whimper && SND.whimper(p, 0.5 + panic * 0.5);
   if (panic > 0.85 && Math.random() < dt * 0.6) SND.sob && SND.sob(p, 0.7);
-  const [x, y] = ambStagePos(p.m.root.getWorldPosition(V3()).add(V3(0, 0.55, 0)));
-  if (A.t > 1.1 && ambSayUpdate(A.S, dt, x, y - 10)) { A.out = (A.out || 0) + dt; if (A.out > 0.35) { SND.yelp && SND.yelp(p, 2); ambushToTable(); } } // and it bolts
+  if (A.t > 1.1 && A.sx != null) ambSayUpdate(S, dt, A.sx, A.sy - 10);
 }
 function ambushUpdate(dt) {
   const A = OV.amb; if (!A) return; A.t += dt;
   const cam = OV.cam, gun = OV.items.gun, axe = OV.items.axe, fig = A.fig;
-  if (!A.dead) { cam.fov = 46; cam.position.set(0, 1.75, 3.5); cam.lookAt(0, 0.6, -0.9); cam.updateProjectionMatrix(); }
+  if (A.phase === 'dive') { A.dv += dt; A.t = 0; A.dk += (1 - A.dk) * dt * 2; if (A.p.m) { ambOthers(A.p); A.p.contort = 0; A.p.blinkIn = 2; A.p.tmpUntil = 0; } if (A.dv < DIVE * 0.6) A.gl = 1; OV.cover.style.opacity = '1'; ambCam(A, A.dv < DIVE * 0.6 ? 0 : dt); if (A.dv >= DIVE) ambushArrive(); return; }
+  if (!A.dead) ambCam(A, dt);
+  if (A.phase === 'dark') { ambLamp(A); if (A.t > 1.3) { A.phase = 'enter'; A.t = 0; fig.position.y = -0.8; fig.visible = true; OV.cover.style.opacity = '0'; } goreDrawScreen(dt); return; }
   const shoulder = fig.localToWorld(V3(0.8, 0.1, 0.2));
   const tremble = A.phase === 'split' || A.dead ? 0 : 1;
   if (tremble) { fig.rotation.z = Math.sin(A.t * 31) * 0.02 + Math.sin(A.t * 7) * 0.01; fig.position.x = Math.sin(A.t * 43) * 0.012; }
   if (A.phase === 'enter') { // scrambles up from behind the table, looking everywhere
-    const k = clamp(A.t / 0.7); fig.position.y = lerp(-1.4, 0.5, easeOut(k)); fig.rotation.y = Math.sin(A.t * 9) * 0.25 * (1 - k * 0.6);
+    const k = clamp(A.t / 0.7); fig.position.y = lerp(-0.8, 0.5, easeOut(k)); fig.rotation.y = Math.sin(A.t * 9) * 0.25 * (1 - k * 0.6);
     A.hand.position.set(0.84, -0.3, 0.1);
     if (A.t > 1.2) { A.phase = 'see'; A.pt = 0; fig.rotation.y = 0; ambSayStart(A.S, [AMB_LINES_TABLE[0]], A.p); SND.gasp && SND.gasp(A.p); }
   }
@@ -25995,10 +26090,10 @@ function ambushUpdate(dt) {
   }
   if (A.dead) {
     A.dt0 += dt; const k = clamp(A.dt0 / 1.6);
-    cam.position.set(lerp(0, -0.6, smooth(k)), lerp(1.75, 0.35, smooth(k)), 3.5); cam.lookAt(0, lerp(0.6, 0.9, k), -0.9); cam.rotateZ(lerp(0, 1.25, smooth(k)));
-    OV.black.style.transition = 'none'; OV.black.style.opacity = String(clamp((A.dt0 - 0.9) / 1.2));
-    if (A.dt0 > 1.5 && !A.told) { A.told = true; OV.black.innerHTML = '<div>DU BIST TOT</div><div style="font:700 14px/1.3 system-ui,sans-serif;letter-spacing:.08em;color:#c9b4b4">ZURÜCK ZU LEVEL 1</div>'; SND.heartbeat && SND.heartbeat(0.6); }
-    if (A.dt0 > 4.2 && !A.reset) { A.reset = true; ambushDeathReset(); }
+    ambCam(A, dt); const cy = cam.position.y, cz = cam.position.z; cam.position.set(lerp(0, -0.6, smooth(k)), lerp(cy, 0.35, smooth(k)), cz); cam.lookAt(0, lerp(0.5, 0.9, k), -0.9); cam.rotateZ(lerp(0, 1.25, smooth(k)));
+    OV.black.style.opacity = String(clamp((A.dt0 - 0.9) / 1.2)); if (A.told && OV.black.firstChild) for (const e of OV.black.children) e.style.opacity = String(Math.min(clamp((A.dt0 - 1.9) / 0.5), 1 - clamp((A.dt0 - 4) / 0.6))); // the words come and go in the dark
+    if (A.dt0 > 1.5 && !A.told) { A.told = true; OV.black.innerHTML = '<div style="opacity:0">DU BIST TOT</div><div style="opacity:0;font:700 14px/1.3 system-ui,sans-serif;letter-spacing:.08em;color:#c9b4b4">ZURÜCK ZU LEVEL 1</div>'; SND.heartbeat && SND.heartbeat(0.6); }
+    if (A.dt0 > 4.8 && !A.reset) { A.reset = true; ambushDeathReset(); }
   }
   if (A.phase === 'chop') {
     A.ct += dt; const k = A.ct;
@@ -26019,9 +26114,11 @@ function ambushUpdate(dt) {
     for (const hv of A.halves) { hv.pivot.rotation.z = -hv.sd * Math.min(1.45, k * k * hv.spin * 1.4); hv.pivot.position.x = hv.sd * (0.75 + Math.min(0.4, k * 0.5)); }
     A.arm.visible = k < 0.05; A.hand.visible = k < 0.05; A.arm2.rotation.z = -0.4 - k;
     if (k < 1.6 && Math.random() < dt * 30) ovBlood(A, V3(rand(-0.15, 0.15), 0.5 + rand(0, 0.7), -1.55), V3(rand(-0.5, 0.5), 1, 0.4).normalize(), 3, 2.2, 0.5);
-    if (gun.hold.position.y > 0.05) { A.drop.y -= 9 * dt; gun.hold.position.addScaledVector(A.drop, dt); if (gun.hold.position.y < 0.05) gun.hold.position.y = 0.05; }
+    if (!A.qg) { A.qg = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.7, Math.PI / 2)); A.qa = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.9, 0)); A.fall = 0; A.gv = 0; A.av = 0; }
+    A.gv += 9 * dt; gun.hold.position.y = Math.max(0.09, gun.hold.position.y - A.gv * dt); gun.hold.quaternion.slerp(A.qg, 1 - Math.exp(-dt * 9)); // both weapons drop and come to lie
+    if (k > 0.35) { A.av += 9 * dt; axe.hold.position.y = Math.max(0.02, axe.hold.position.y - A.av * dt); axe.hold.position.z += (-0.75 - axe.hold.position.z) * Math.min(1, dt * 5); axe.hold.quaternion.slerp(A.qa, 1 - Math.exp(-dt * 8)); if (axe.hold.position.y <= 0.02 && !A.clk) { A.clk = 1; SND.goreClick && SND.goreClick(); } }
     if (k > 0.5 && !A.won) { A.won = true; OV.txt.textContent = 'ÜBERLEBT'; OV.txt.style.color = '#f3e7e7'; OV.txt.style.opacity = 1; }
-    if (k > 3) { OV.txt.style.color = '#ff2b2b'; ambushEnd(); return; }
+    if (k > 2.2) { if (!A.cur) { A.cur = 1; SND.goreGush && SND.goreGush(1.3); } const u = (k - 2.2) / 1.05; ambCurtain(false, clamp(u)); if (u > 1.12) { ambushEnd(); return; } } // blood runs down over everything
   }
   for (let i = A.fx.length - 1; i >= 0; i--) { const f = A.fx[i];
     if (f.glow != null) { f.glow -= dt; f.m.material.opacity = Math.max(0, f.glow / 0.09); if (f.glow <= 0) { OV.scene.remove(f.m); A.fx.splice(i, 1); } continue; }
@@ -26031,6 +26128,7 @@ function ambushUpdate(dt) {
   if (GFX.shake > 0.01) { cam.position.add(V3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(0.03 * GFX.shake)); GFX.shake *= Math.exp(-dt * 6); }
 }
 function ambushDeathReset() {
+  try { sessionStorage.setItem('bp.died', '1'); } catch (e) { } // the page comes back black and fades up
   try { for (const k of ['bp.level', 'bp.tower', 'bp.clear', 'bp.clock', 'bp.bin', 'bp.stains', 'bp.sci']) localStorage.removeItem(k); } catch (e) { }
   const go = () => { try { location.reload(); } catch (e) { } };
   try { if (clearDb) { clearDb.close(); clearDb = null; } const req = indexedDB.deleteDatabase('bp.clears'); req.onsuccess = req.onerror = req.onblocked = go; setTimeout(go, 1500); } catch (e) { go(); }
@@ -26038,13 +26136,17 @@ function ambushDeathReset() {
 // level 10 starts like any other: the blocks hop in, and a few seconds later one of them stops
 const AMB = { level: 0, t: 0, done: false, at: 4 };
 function ambushTick(dt) {
-  if (!BLUT.ambush || G.rescue || OV.mode === 'ambush' || OV.mode === 'notice') return;
+  ambReturnTick(dt);
+  if (!BLUT.ambush || G.rescue || OV.ret || OV.mode === 'ambush' || OV.mode === 'notice') return;
   const lvl = location.hash === '#ueberfall' ? G.level : (BLUT.ambushLevel || 10);
   if (G.mode === 'intro' || G.mode === 'restart' || G.level !== AMB.level) { AMB.level = G.level; AMB.t = 0; AMB.done = false; AMB.at = rand(3, 5); }
+  if (G.level === lvl && G.mode === 'intro') ambWarm();
   if (G.level !== lvl || G.mode !== 'play' || AMB.done) return;
   AMB.t += dt;
   if (AMB.t > AMB.at && !(G.cut && G.cut.mode === 'anim') && !G.hold && !G.dropping) { AMB.done = true; ambushStart(); }
 }
+// after dying the page starts black (put there by the first line of the page) and fades up
+{ const d = document.getElementById('bpDied'); if (d) { try { sessionStorage.removeItem('bp.died'); } catch (e) { } setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 1700); }, 500); } }
 function goreTick(rdt, dt) {
   try {
     GFX.shake *= Math.exp(-rdt * 6); if (GFX.shake < 0.003) GFX.shake = 0;
