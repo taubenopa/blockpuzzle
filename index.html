@@ -10768,6 +10768,7 @@ function evButtons(A, items) { // big in-game buttons; resolves A.pick
 }
 // back to an earlier level, with the tower as tall as it was then
 function goreFallBack(L) {
+  if (L >= G.frontier) { try { sessionStorage.setItem('bp.died', '1'); location.reload(); } catch (e) { } return; } // tried out by link or replayed: the real progress stays
   try {
     sessionStorage.setItem('bp.died', '1'); const t = JSON.parse(localStorage.getItem('bp.tower') || 'null'); if (t && Array.isArray(t.layers)) { t.layers = t.layers.slice(0, L - 1); delete t.top; localStorage.setItem('bp.tower', JSON.stringify(t)); }
     localStorage.setItem('bp.level', String(L)); for (const k of ['bp.clear', 'bp.stains', 'bp.sci']) localStorage.removeItem(k);
@@ -10776,6 +10777,7 @@ function goreFallBack(L) {
   try { if (clearDb) { clearDb.close(); clearDb = null; } const r = indexedDB.deleteDatabase('bp.clears'); r.onsuccess = r.onerror = r.onblocked = go; setTimeout(go, 1500); } catch (e) { go(); }
 }
 function* evDie(A, title, L) { // black, the words, and back
+  L = /^#(level|szene)\d+$/.test(location.hash) || G.level !== G.frontier ? G.frontier : Math.max(1, G.level - 4);
   A.tap = null; evText(''); evBar(null); evHush(true); OV.black.innerHTML = `<div style="opacity:0;text-align:center;padding:0 16px">${title}</div><div style="opacity:0;font:700 14px/1.3 system-ui,sans-serif;letter-spacing:.08em;color:#c9b4b4">ZURÜCK ZU LEVEL ${L}</div>`;
   yield* evW(A, 0.9, k => { OV.black.style.opacity = k; }); SND.heartbeat && SND.heartbeat(0.7);
   yield* evW(A, 3, k => { for (const e of OV.black.children) e.style.opacity = Math.min(clamp(k * 6), clamp((1 - k) * 5)); }); goreFallBack(L); for (;;) yield;
