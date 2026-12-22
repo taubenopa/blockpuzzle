@@ -1158,6 +1158,10 @@ const BLUT = {
   ambush: true,       // Überfall in einem Level: Figur greift die Pistole, schnell die Axt nehmen!
   ambushLevel: 10,    // in welchem Level (zum Ausprobieren: #ueberfall hinten an die Adresse hängen)
   ambushTime: 1.5,    // so viele Sekunden hat man, um die Axt zu nehmen
+  scenes: true,       // Nebenszenen in Level 2 bis 9 (und danach in jedem zweiten Level); ausprobieren: #szene1 bis #szene8 an die Adresse hängen
+  choiceTime: 4,      // Szene 4 "Wen rettest du?": Sekunden zum Entscheiden
+  hookTaps: 14,       // Szene 7 "Haken": so viele schnelle Tipps braucht man ...
+  hookTime: 4.5,      // ... in so vielen Sekunden
 };
 const PALETTE = ['#ff5a48', '#ff9a2e', '#ffcd30', '#a2d83a', '#3fc868', '#1dbfae', '#36b2f2', '#4a78ff', '#7c66f2', '#bb68f0', '#ff5cad', '#d9365f'];
 const SLAB = { depth: 0.22, bevel: 0.05, y: 0.07 };
@@ -3172,7 +3176,7 @@ function animatePiece(p, dt) {
         if (p === G.selected) { by += 0.12 + Math.sin(t * 6) * 0.04; armMode = 'up'; }
       }
       if (hurt && p === G.selected) { by += 0.1; }
-      p.look = rackLook(p);
+      p.look = p.evLook ? (p.evLook === 'cam' ? camera.position : p.evLook) : rackLook(p);
       break;
     }
     case 'held': {
@@ -3259,6 +3263,7 @@ function animatePiece(p, dt) {
     const glance=PaperDoor.notice(p);
     if(glance>0){rx-=.13*glance;rz-=.095*glance;sy+=.13*glance;if(!p.isPart)armMode='half';}
   }
+  if (p.ev) { const e = p.ev; if (e.still) { by = 0; rx = 0; rz = 0; } if (e.arms && armMode !== 'hide') armMode = e.arms; if (e.legs && legMode !== 'hide') legMode = e.legs; rx += e.rx || 0; rz += e.rz || 0; by += e.by || 0; sy *= e.sy ?? 1; } // a scene is moving it
   if (p.armHide) armMode = 'hide';
   const PIN = p.state === 'cutfx' && G.cut && G.cut.fx && G.cut.fx.p === p && !G.cut.fx.parts ? G.cut.fx.pin : null; // held in the scissors: it can only rock about where they bite
   if (PIN) { rx *= 0.6; rz *= 0.6; }
@@ -8205,6 +8210,11 @@ const SND = (() => {
       for (let i = 0; i < 8; i++) { const tt = t + 0.25 + Math.random() * 1.2; noise(tt, 0.002, 0.08, 0.12 * k, 'bandpass', rand(400, 900), rand(200, 400), 2, { wet: 0.2 }); } // bits coming down
     },
     goreFuse() { if (!ready()) return; const t = now(); noise(t, 0.005, 0.12, 0.06, 'highpass', 5000, 7000, 0.7, { wet: 0.02 }); },
+    goreShriek(k = 1) { // the thing at the glass
+      if (!ready()) return; const t = now();
+      for (const [f, d] of [[1480, 0], [1570, 0.01], [990, 0.02], [2210, 0.015]]) tone('sawtooth', f, f * 0.42, t + d, 0.008, 0.95, 0.09 * k, { wet: 0.35, vib: 31, vibAmt: f * 0.06 });
+      noise(t, 0.004, 0.9, 0.3 * k, 'bandpass', 2600, 700, 0.9, { wet: 0.35 }); noise(t, 0.001, 0.12, 0.4 * k, 'highpass', 3000, 1500, 0.8, { wet: 0.2 });
+    },
     goreClick() { if (!ready()) return; const t = now(); tone('square', 1800, 1100, t, 0.0005, 0.025, 0.08); noise(t, 0.0003, 0.025, 0.18, 'highpass', 3000, 2000, 1); noise(t + 0.12, 0.0003, 0.03, 0.2, 'highpass', 2600, 1800, 1); },
     goreBabble(p, ch, k = 0.5) { // one squeaky syllable of chatter per typed letter, higher and faster the more scared
       if (!ready()) return; const c = String(ch || '').toLowerCase(); if (!/[a-zäöüß]/.test(c)) return;
@@ -8361,7 +8371,7 @@ function syncBinMenu() {
   btn.disabled = btn.hidden || !binStage.canEnterBin(true);
 }
 function pauseGame() {
-  if (OV.mode === 'notice' || OV.mode === 'ambush' || OV.ret) return;
+  if (OV.mode === 'notice' || OV.mode === 'ambush' || OV.ret || EV.cur) return;
   if (G.paused || G.mode === 'title' || $('#clearDlg').classList.contains('open')) return; // the clear card already stops play; a pause card would open hidden under it
   replayButtons();
   $('#restartBtn').disabled = $('#replayBtn').disabled = !!G.restartSweep || G.restartQueued;
@@ -9029,7 +9039,7 @@ function goreTimeScale(rdt) {
   return lerp(0.22, 1, smooth(clamp((k - 0.35) / 0.65)));
 }
 function goreRender() {
-  const kc = goreKillCamApply(GFX.rdt || 0.016) || goreNoticeCam();
+  const kc = goreKillCamApply(GFX.rdt || 0.016) || goreNoticeCam() || evCamApply();
   if (GFX.shake > 0.003) {
     const o = GFX.off.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(0.09 * GFX.shake);
     camera.position.add(o); renderer.render(scene, camera); camera.position.sub(o);
@@ -9778,7 +9788,7 @@ function goreHudTick() {
   }
   const txt = `💀 ${GSTAT.kills}   🩸 ${GSTAT.liters.toFixed(1).replace('.', ',')} L`; if (gHud.textContent !== txt) gHud.textContent = txt;
   const top = wpnBar && wpnBar.style.display !== 'none' ? (wpnBar.offsetHeight + 16) + 'px' : '10px'; if (gHud.style.top !== top) gHud.style.top = top;
-  const op = OV.mode === 'notice' || OV.mode === 'ambush' ? '0' : '1'; if (gHud.style.opacity !== op) gHud.style.opacity = op;
+  const op = OV.mode === 'notice' || OV.mode === 'ambush' || EV.cur ? '0' : '1'; if (gHud.style.opacity !== op) gHud.style.opacity = op;
   const show = G.mode === 'play' && !G.rescue ? 'flex' : 'none'; if (gHud.style.display !== show) gHud.style.display = show;
 }
 function goreCount(liters) { if (G.rescue) return; GSTAT.kills++; GSTAT.liters += liters; try { localStorage.setItem('bp.goreStats', JSON.stringify(GSTAT)); } catch (e) { } }
@@ -10199,7 +10209,7 @@ function ambSayUpdate(S, dt, x, y) { // returns true when every line has been sa
   const b = ambBubble();
   if (S.done) { b.style.display = 'none'; return true; }
   const [text, pause, panic] = S.lines[S.li];
-  b.style.display = 'block'; const hw = b.offsetWidth / 2 + 10, bx = clamp(x, hw, Math.max(hw, innerWidth - hw)); y = Math.max(y, b.offsetHeight + 12);
+  b.style.display = 'block'; b.style.visibility = S.ci ? 'visible' : 'hidden'; const hw = b.offsetWidth / 2 + 10, bx = clamp(x, hw, Math.max(hw, innerWidth - hw)); y = Math.max(y, b.offsetHeight + 12);
   b.style.left = bx + 'px'; b.style.top = y + 'px'; OV.tail.style.left = `calc(50% + ${(x - bx).toFixed(1)}px)`;
   b.style.transform = `translate(-50%,-100%) translate(${(Math.random() - 0.5) * 4 * panic}px,${(Math.random() - 0.5) * 3 * panic}px)`; // it shakes with it
   b.style.fontSize = (15 + panic * 4) + 'px'; b.style.color = panic > 0.95 ? '#9b0b10' : '#1d1412';
@@ -10244,7 +10254,7 @@ function ambushBuild(col) {
 // stage one, in the game itself: it hopped in like the others, and now it has noticed
 function ambushStart(p) {
   if (!ovInit()) return;
-  if (!p) p = G.pieces.filter(q => q.hasFace && !q.isPart && q.state === 'rack' && q.m)[0];
+  if (!p) p = evAlive()[0] || G.pieces.filter(q => q.hasFace && !q.isPart && q.state === 'rack' && q.m)[0];
   if (!p) return;
   if (G.cut && G.cut.mode !== 'anim') exitCutMode();
   ovReset(); if (OV.amb) ambushClear();
@@ -10283,7 +10293,7 @@ function ambushEnd() { // the screen is full of blood right now: change places b
   stageEl.appendChild(OV.el); OV.el.style.cssText = OV.css0; OV.el.style.display = 'none'; OV.cover.style.opacity = 0; ovReset(); OV.key.intensity = 1.25; OV.scene.background = null;
   if (GFX.cv) { const y0 = stageEl.getBoundingClientRect().top; for (const q of GFX.splats) q.y -= y0; stageEl.appendChild(GFX.cv); GFX.cv.style.position = 'absolute'; GFX.cv.style.zIndex = '2'; }
   OV.block.style.display = 'block'; G.paused = false; last = performance.now(); SND.music && SND.music.hush && SND.music.hush(false);
-  if (p && p.m) { OV.ret = { p, t: 0 }; ambCurtain(true, 0); setMood(p, 'bleed4'); p.tmpUntil = 0; p.contort = 0; const d = DYING.find(x => x.q === p) || (DYING.push({ q: p, t: 0, stage: 3, next: 0 }), DYING[DYING.length - 1]); d.t = 31; const w = p.m.root.getWorldPosition(V3()); juiceBurst(w, p.color, 14, 1.2, 0.09); for (let i = 0; i < 6; i++) juiceDrop(w.clone().add(V3(rand(-0.4, 0.4), 0.1, rand(-0.4, 0.4))), p.color, V3(0, -0.5, 0), rand(0.08, 0.12)); }
+  if (p && p.m) { OV.ret = { p, t: 0 }; ambCurtain(true, 0); setMood(p, 'bleed4'); p.tmpUntil = 0; p.contort = 0; p.ev = { arms: 'droop', legs: 'limp', still: 1 }; const d = DYING.find(x => x.q === p) || (DYING.push({ q: p, t: 0, stage: 3, next: 0 }), DYING[DYING.length - 1]); d.t = 31; const w = p.m.root.getWorldPosition(V3()); juiceBurst(w, p.color, 14, 1.2, 0.09); for (let i = 0; i < 6; i++) juiceDrop(w.clone().add(V3(rand(-0.4, 0.4), 0.1, rand(-0.4, 0.4))), p.color, V3(0, -0.5, 0), rand(0.08, 0.12)); }
   else { OV.cc.style.display = 'none'; OV.block.style.display = 'none'; }
 }
 function ambushTap(k) {
@@ -10417,7 +10427,7 @@ function ambushDeathReset() {
 const AMB = { level: 0, t: 0, done: false, at: 4 };
 function ambushTick(dt) {
   ambReturnTick(dt);
-  if (!BLUT.ambush || G.rescue || OV.ret || OV.mode === 'ambush' || OV.mode === 'notice') return;
+  if (!BLUT.ambush || G.rescue || OV.ret || EV.cur || OV.mode === 'ambush' || OV.mode === 'notice') return;
   const lvl = location.hash === '#ueberfall' ? G.level : (BLUT.ambushLevel || 10);
   if (G.mode === 'intro' || G.mode === 'restart' || G.level !== AMB.level) { AMB.level = G.level; AMB.t = 0; AMB.done = false; AMB.at = rand(3, 5); }
   if (G.level === lvl && G.mode === 'intro') ambWarm();
@@ -10427,10 +10437,292 @@ function ambushTick(dt) {
 }
 // after dying the page starts black (put there by the first line of the page) and fades up
 { const d = document.getElementById('bpDied'); if (d) { try { sessionStorage.removeItem('bp.died'); } catch (e) { } setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 1700); }, 500); } }
+
+/* ===== NEBENSZENEN: in jedem Level von 2 bis 9 passiert etwas anderes, danach immer mal wieder ===== */
+MOODS.stare = { eyes: 'wide', brows: 'none', mouth: 'slack', blush: 0, pale: 0.35, pupil: 0.4 };
+const EV = { cur: null, k: 0, at: new THREE.Vector3(), dk: 0, vp: new THREE.Matrix4(), seen: new Set(), level: 0, t: 0, x: 0, y: 0 };
+const EV_ORDER = ['burst', 'bin', 'saw', 'choice', 'knife', 'glass', 'hook', 'stare']; // level 2, 3, 4 … 9
+const EV_WAIT = { burst: 4, bin: 8, saw: 6, choice: 5, knife: 9, glass: 12, hook: 7, stare: 8 }, EV_NEED = { burst: 1, bin: 1, saw: 1, choice: 2, knife: 2, glass: 0, hook: 1, stare: 1 };
+// ---- small helpers: every scene is a generator, one step per frame ----
+function* evW(A, s, f) { let t = 0; while (t < s) { t += A.dt; if (f) f(clamp(t / s), A.dt); yield; } }
+function* evTalk(A, p, lines, f) { const S = {}; ambSayStart(S, lines, p.m ? p : null); for (;;) { const [x, y] = p.m ? evTop(p) : evScr(p); if (ambSayUpdate(S, A.dt, x, y)) return; if (f) f(A.dt); yield; } }
+function evScr(v) { const q = v.clone().applyMatrix4(EV.vp), r = canvas.getBoundingClientRect(); return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height]; }
+function evTop(p) { return evScr(V3(p.wp.x, (p.wp.y || 0) + 0.5 * p.sc, p.wp.z - p.h * p.sc / 2 - 0.1)); }
+const evAlive = () => G.pieces.filter(q => q.hasFace && !q.isPart && !q.pos && q.state === 'rack' && q.m && q.m.root && !q.faceOff && !DYING.some(d => d.q === q));
+function evPick(n) { const a = evAlive(); for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a.slice(0, n); }
+const evC = p => V3(p.wp.x, (p.wp.y || 0) + TOP * 0.6 * p.sc, p.wp.z);
+function evAdd(A, o) { scene.add(o); A.objs.push(o); return o; }
+function evCam(p, k) { const v = p.wp || p; if (EV.k < 0.02) EV.at.copy(v); EV.cur.at = v; EV.cur.k = k; }
+function evHush(on) { SND.music && SND.music.hush && SND.music.hush(on); }
+function evText(s, color) { OV.txt.textContent = s; OV.txt.style.textShadow = '0 0 2px #1a0002,0 0 5px #1a0002,0 2px 10px #1a0002,0 0 22px #1a0002'; if (OV.bar) OV.bar.style.background = 'rgba(20,0,2,.6)'; OV.txt.style.color = color || '#ff2b2b'; OV.txt.style.opacity = s ? 1 : 0; }
+function evBar(v) { OV.bar.style.opacity = v == null ? 0 : 1; if (v != null) OV.bar.firstChild.style.width = clamp(v) * 100 + '%'; }
+function evMess(p, n, power) { const c = evC(p); juiceBurst(c, p.color, n, power, 0.09 * Math.max(0.8, p.sc)); }
+function evSpeckle(p, r, k) { for (const q of G.pieces) if (q !== p && q.m && (q.state === 'rack' || q.state === 'board')) { const d = q.wp.distanceTo(p.wp); if (d < r) { speckle(q, p.color, clamp(1.2 - d / r, 0.3, 1) * k, !!q.hasFace); if (q.hasFace) setMood(q, 'scared', 1.8); } } }
+// dead, but still a piece of the puzzle: it can be placed like before
+function evDead(p, liters = 0.7) {
+  p.ev = { ...(p.ev || {}), arms: 'droop', legs: 'limp', still: 1, by: 0, rx: 0, rz: 0 }; p.contort = 0; p.tmpUntil = 0; setMood(p, 'bleed4');
+  if (!DYING.some(d => d.q === p)) DYING.push({ q: p, t: 31, stage: 3, next: 0 }); goreCount(liters);
+}
+// a wet cut across the top, along one row of cells
+function evGash(p, row) {
+  const us = p.cells.filter(c => c[1] === row).map(c => c[0]), a = Math.min(...us), b = Math.max(...us) + 1;
+  const m = new THREE.Mesh(new THREE.BoxGeometry((b - a) * 0.97, 0.03, 0.17), GORE_RAW_MAT); m.position.set((a + b) / 2 - p.w / 2, TOP + 0.004, row + 0.5 - p.h / 2); m.rotation.y = 0.03; p.m.body.add(m);
+}
+// ---- the camera leans in and out by itself ----
+function evCamApply() {
+  if (EV.k < 0.003) { camera.updateMatrixWorld(); EV.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); return false; }
+  KCAM.pos.copy(camera.position); KCAM.q.copy(camera.quaternion); KCAM.near = camera.near;
+  const fwd = V3(0, 0, -1).applyQuaternion(camera.quaternion), look = camera.position.clone().addScaledVector(fwd, camera.position.distanceTo(EV.at));
+  camera.position.lerp(EV.at, EV.k); look.lerp(EV.at, smooth(clamp(EV.k / 0.4))); camera.lookAt(look);
+  camera.near = Math.min(KCAM.near, Math.max(0.05, camera.position.distanceTo(EV.at) * 0.25)); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  EV.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); return true;
+}
+// ---- props ----
+function mkBlade(R) {
+  const g = new THREE.Group(), n = 26, sh = new THREE.Shape(); for (let i = 0; i < n; i++) { const a = i / n * TAU, b = (i + 0.75) / n * TAU; i ? sh.lineTo(Math.cos(a) * R * 0.88, Math.sin(a) * R * 0.88) : sh.moveTo(R * 0.88, 0); sh.lineTo(Math.cos(b) * R, Math.sin(b) * R); } sh.closePath();
+  const hole = new THREE.Path(); hole.absarc(0, 0, R * 0.1, 0, TAU, true); sh.holes.push(hole);
+  const disc = wExtrude(sh, 0.05, WM.steel.clone(), 0.008); g.add(disc); const hub = wCyl(R * 0.24, 0.09, WM.gunmetal, 24); hub.rotation.x = Math.PI / 2; g.add(hub);
+  for (let i = 0; i < 4; i++) { const s = wBox(R * 0.05, R * 0.26, 0.07, WM.dark || WM.black); const a = i / 4 * TAU + 0.4; s.position.set(Math.cos(a) * R * 0.55, Math.sin(a) * R * 0.55, 0); s.rotation.z = a; g.add(s); }
+  g.userData.mat = disc.material; return g;
+}
+function mkWeight(w) {
+  const g = new THREE.Group(), tex = canvasTex(128, 128, c => { c.fillStyle = '#2b2d31'; c.fillRect(0, 0, 128, 128); c.fillStyle = 'rgba(255,255,255,.05)'; for (let i = 0; i < 60; i++) c.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); c.fillStyle = '#e8e2d6'; c.font = '900 44px system-ui,sans-serif'; c.textAlign = 'center'; c.fillText('500', 64, 66); c.font = '900 26px system-ui,sans-serif'; c.fillText('KG', 64, 96); });
+  const side = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, metalness: 0.4 }), plain = new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 0.45, metalness: 0.5 });
+  const b = new THREE.Mesh(new THREE.BoxGeometry(w, w * 0.7, w), [plain, plain, side, plain, side, plain]); b.position.y = w * 0.35; b.castShadow = true; g.add(b);
+  const r = new THREE.Mesh(new THREE.TorusGeometry(w * 0.13, w * 0.035, 10, 20), plain); r.position.y = w * 0.8; g.add(r);
+  const rope = wCyl(w * 0.025, 30, new THREE.MeshStandardMaterial({ color: 0x8a6a3c, roughness: 0.9 }), 8); rope.position.y = w * 0.93 + 15; g.add(rope); return g;
+}
+function mkKnife() {
+  const g = new THREE.Group(), s = new THREE.Shape(); s.moveTo(-0.07, 0); s.lineTo(0.07, 0); s.lineTo(0.07, -0.42); s.quadraticCurveTo(0.05, -0.6, -0.07, -0.72); s.lineTo(-0.07, 0);
+  const b = wExtrude(s, 0.02, WM.steel.clone(), 0.004); g.add(b); const h = wExtrude(wRRect(0.12, 0.34, 0.04, -0.06, 0.02), 0.07, WM.black, 0.012); g.add(h); g.userData.mat = b.material; return g;
+}
+function mkHook() {
+  const g = new THREE.Group(), m = WM.gunmetal, t = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.055, 10, 26, Math.PI * 1.35), m); t.rotation.z = Math.PI * 0.95; g.add(t);
+  const a = Math.PI * 0.95, tip = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.26, 10), m); tip.position.set(Math.cos(a) * 0.34, Math.sin(a) * 0.34 + 0.12, 0); g.add(tip);
+  const sh = wCyl(0.05, 0.5, m, 10); sh.position.set(0.33, 0.42, 0); g.add(sh);
+  const link = new THREE.TorusGeometry(0.1, 0.028, 8, 14); for (let i = 0; i < 70; i++) { const l = new THREE.Mesh(link, WM.chain); l.position.set(0.33, 0.76 + i * 0.155, 0); l.rotation.y = i % 2 ? Math.PI / 2 : 0; l.scale.y = 1.3; g.add(l); }
+  return g;
+}
+
+const EVS = {
+  // Level 2: hiccups. It swells a little more every time.
+  *burst(A) {
+    const [p] = evPick(1), s0 = p.sc, at = p.wp.clone(); A.back(p); p.ev = {};
+    evCam(p, 0.3); setMood(p, 'startle', 0.4); yield* evW(A, 0.7);
+    const words = ['hicks!', 'HICKS!', 'uff… hicks!!'];
+    for (let i = 0; i < 3; i++) {
+      const a = p.sc, b = s0 * [1.14, 1.32, 1.55][i]; SND.hop && SND.hop(p); SND.snotPop && SND.snotPop(p); setMood(p, 'startle', 0.35);
+      yield* evTalk(A, p, [[words[i], 0.25, 0.15 + i * 0.25]], () => { p.ev.t = (p.ev.t || 0) + A.dt; const k = clamp(p.ev.t / 0.3); p.sc = lerp(a, b, 1 - Math.exp(-k * 5) * Math.cos(k * 9)); p.ev.by = Math.sin(k * Math.PI) * 0.45; });
+      p.ev.t = 0; p.ev.by = 0; p.sc = b; setMood(p, i ? 'scared' : 'dizzy'); evCam(p, 0.36 + i * 0.07);
+    }
+    evHush(true); setMood(p, 'strain'); A.dk = 0.45; SND.stretchCreak && SND.stretchCreak(1.2);
+    const a = p.sc; let n = 0;
+    yield* evW(A, 1.5, k => { p.sc = a * (1 + 0.32 * k * k); p.contort = 0.3 + k * 0.7; p.contortHold = G.time + 0.05; p.wp.x = at.x + rand(-1, 1) * 0.05 * k; p.wp.z = at.z + rand(-1, 1) * 0.05 * k; ambOthers(p); if (k > n * 0.33) { n++; SND.stretchCreak && SND.stretchCreak(1 + k); } if (Math.random() < 0.25 * k) wpnMist(evC(p), p.color, 2, 0.8); });
+    yield* evTalk(A, p, [['mir ist so kom—', 0, 0.8]], () => ambOthers(p));
+    p.sc = s0; p.wp.copy(at); const c = evC(p), sc = Math.max(0.9, s0);
+    SND.goreBoom && SND.goreBoom(0.9); SND.goreGush && SND.goreGush(1.5); GFX.white = 0.5; GFX.flash = 1; GFX.shake = 2.2; GFX.hitStop = 0.1; GFX.pulseT = 5; A.dk = 0;
+    goreChunks(c, p.color, sc * 1.2, 26); for (let i = 0; i < 4; i++) juiceBurst(c.clone().add(V3(rand(-0.4, 0.4), 0.2, rand(-0.4, 0.4))), p.color, 12, 2.1, 0.1 * sc);
+    goreDismember([p], p.color, 99, 1.5); goreEye(c, p.color, sc); goreHeart(c, p.color, sc); goreGuts(c, p.color, sc, V3(0, 0, 1)); goreFaceOff([p], p.color); goreSplatScreen(7, 1.3); goreUiSplat(5); evSpeckle(p, 7, 1);
+    p.ev = { sy: 0.6 }; evDead(p, 2.4); evCam(p, 0.2); yield* evW(A, 2.2); evHush(false);
+  },
+  // Level 3: something lives in the bin, and it is hungry.
+  *bin(A) {
+    const [p] = evPick(1), s0 = p.sc, from = p.wp.clone(), B = BIN.root, sc = BIN.scale, rim = BIN.H * sc, mouth = V3(B.position.x, rim * 0.72, B.position.z); A.back(p); p.ev = {};
+    evCam(V3().lerpVectors(from, mouth, 0.6), 0.12); evHush(true); A.dk = 0.35;
+    for (let i = 0; i < 3; i++) { BIN.joltV += 3 + i; SND.knock && SND.knock(1); GFX.shake = 0.25 + i * 0.1; for (const q of evAlive()) { setMood(q, i ? 'anxious' : 'startle', 0.9); q.evLook = mouth; } yield* evW(A, [0.75, 0.6, 0.9][i]); }
+    G.peekLid = true; SND.binCreak && SND.binCreak(1); const eyes = new THREE.Group(); evAdd(A, eyes); eyes.position.set(mouth.x, rim * 0.8, mouth.z);
+    const em = new THREE.MeshBasicMaterial({ color: 0xffd23a }), pm = new THREE.MeshBasicMaterial({ color: 0x120404 }); for (const s of [-1, 1]) { const e = new THREE.Mesh(GORE_BALL, em); e.scale.set(0.3 * sc, 0.12 * sc, 0.2 * sc); e.position.x = s * 0.42 * sc; e.rotation.y = s * 0.3; eyes.add(e); const u = new THREE.Mesh(GORE_BALL, pm); u.scale.set(0.05 * sc, 0.13 * sc, 0.17 * sc); u.position.set(s * 0.42 * sc, 0.035 * sc, 0.03); eyes.add(u); }
+    yield* evW(A, 0.9, k => { eyes.scale.set(1, 1, smooth(clamp(k * 2 - 0.8)) + 0.02); });
+    yield* evTalk(A, V3(mouth.x, rim, mouth.z - 1.2 * sc), [['HUNGER.', 0.45, 0.6]], () => ambOthers(p));
+    // the tongue
+    const tm = new THREE.MeshStandardMaterial({ color: 0x6e0d1a, roughness: 0.16, envMap: ENV, envMapIntensity: 0.9 }), tongue = evAdd(A, new THREE.Mesh(new THREE.BufferGeometry(), tm)), tip = evAdd(A, new THREE.Mesh(GORE_BALL, tm)); tongue.frustumCulled = false; let wob = 0;
+    const lick = e => { wob += A.dt * 26; const mid = V3().lerpVectors(mouth, e, 0.45); mid.y = Math.max(rim + 0.5, e.y + 1); const c = new THREE.CatmullRomCurve3([mouth.clone().setY(rim * 0.55), V3(mouth.x, rim * 0.95, mouth.z), mid.add(V3(Math.sin(wob) * 0.12, 0, Math.cos(wob) * 0.12)), e]); tongue.geometry.dispose(); tongue.geometry = new THREE.TubeGeometry(c, 30, 0.17 * sc, 9, false); tip.position.copy(e); tip.scale.setScalar(0.24 * sc); };
+    SND.whoosh && SND.whoosh(1); yield* evW(A, 0.2, k => lick(V3().lerpVectors(mouth, evC(p), easeOut(k)).setY(lerp(rim, 0.5, k))));
+    SND.splat && SND.splat(p, 1.2); SND.wetSquelch && SND.wetSquelch(1.4); GFX.shake = 1; evMess(p, 6, 0.9); setMood(p, 'terror'); p.ev = { arms: 'flail', legs: 'kick' };
+    yield* evTalk(A, p, [['NEIN NEIN NEIN', 0, 1]], () => { lick(evC(p)); p.wp.x = from.x + rand(-1, 1) * 0.04; ambOthers(p); });
+    SND.yelp && SND.yelp(p, 1); let drip = 0;
+    const base = V3(mouth.x, 0, mouth.z).add(from.clone().sub(mouth).setY(0).setLength(1.9 * sc));
+    yield* evW(A, 0.95, k => { p.wp.lerpVectors(from, base, k * k); p.heading = Math.sin(k * 14) * 0.25; lick(evC(p)); drip += A.dt; while (drip > 0.02) { drip -= 0.02; juiceDrop(evC(p).add(V3(rand(-0.4, 0.4), 0, rand(-0.4, 0.4))), p.color, V3(0, -1, 0), rand(0.07, 0.12)); } ambOthers(p); }); // dragged across the floor
+    yield* evW(A, 0.55, k => { const e = smooth(k); p.wp.lerpVectors(base, mouth, e); p.wp.y = Math.sin(Math.min(1, k * 1.15) * Math.PI * 0.62) * (rim + 0.6); p.sc = lerp(s0, s0 * 0.62, k); lick(evC(p)); });
+    p.m.root.visible = false; p.fade = 0; p.wp.set(mouth.x, 0.3, mouth.z); tongue.visible = tip.visible = eyes.visible = false; G.peekLid = false; yield* evW(A, 0.4);
+    const ro = 1.6 * sc;
+    for (let i = 0; i < 6; i++) { // chewing
+      SND.crunch && SND.crunch(1.2); SND.goreGush && SND.goreGush(0.7); BIN.joltV += 5; GFX.shake = 0.8; if (i < 2 && SND.yelp) SND.yelp(p, i); if (i === 3 && SND.moan) SND.moan(p, 0.7);
+      for (let j = 0; j < 16; j++) { const a = rand(0, TAU); juiceDrop(V3(mouth.x + Math.cos(a) * ro, rim, mouth.z + Math.sin(a) * ro), p.color, V3(Math.cos(a) * rand(1, 2.6), rand(1.2, 3), Math.sin(a) * rand(1, 2.6)), rand(0.06, 0.11)); }
+      goreChunks(V3(mouth.x, rim + 0.2, mouth.z), p.color, 1.1, 3); if (i % 3 === 1) goreSplatScreen(1, 0.9);
+      yield* evW(A, 0.36, k => { B.rotation.z = Math.sin(k * Math.PI * 2) * 0.045; ambOthers(p); });
+    }
+    B.rotation.z = 0; yield* evW(A, 0.9, () => ambOthers(p));
+    G.peekLid = true; SND.goreBuzz && SND.goreBuzz(48, 2, 0.5); yield* evTalk(A, V3(mouth.x, rim, mouth.z - 1.2 * sc), [['rülps.', 0.5, 0.1]]);
+    p.m.root.visible = true; p.fade = 1; p.sc = s0; goreDismember([p], p.color, 99, 0.7); goreFaceOff([p], p.color); evDead(p, 1.6); SND.whoosh && SND.whoosh(1); SND.wetSquelch && SND.wetSquelch(1.4); // and spits out what it does not like
+    yield* evW(A, 0.75, k => { p.wp.lerpVectors(mouth, from, k); p.wp.y = lerp(rim, 0, k) + Math.sin(k * Math.PI) * 1.6; p.m.root.rotation.set(k * TAU, 0, k * TAU * 1.5); if (Math.random() < 0.7) juiceDrop(evC(p), p.color, V3(rand(-1, 1), 0, rand(-1, 1)), 0.08); });
+    p.wp.copy(from); p.heading = 0; evMess(p, 16, 1.4); goreGuts(evC(p), p.color, 1, V3(0, 0, 1)); SND.goreGush && SND.goreGush(1.2); GFX.shake = 1; evSpeckle(p, 4, 0.8); goreUiSplat(2); G.peekLid = false; A.dk = 0; evCam(p, 0.2);
+    yield* evW(A, 1.6); evHush(false);
+  },
+  // Level 4: a loose saw blade comes rolling through.
+  *saw(A) {
+    const [p] = evPick(1); A.back(p); p.ev = {}; const cnt = r => p.cells.filter(c => c[1] === r).length, row = Array.from({ length: p.h }, (_, i) => i).sort((a, b) => cnt(b) - cnt(a))[0];
+    const z = p.wp.z + (row + 0.5 - p.h / 2) * p.sc, R = 1.1 * Math.max(0.8, p.sc), others = evAlive().filter(q => q !== p), g = mkBlade(R), hold = evAdd(A, new THREE.Group()); g.rotation.x = -0.18; hold.add(g); hold.position.set(-40, R * 0.72, z);
+    evCam(p, 0.1); let sn = 0; const buzz = (v, f) => { sn -= A.dt; if (sn <= 0) { sn = 0.07; SND.goreBuzz && SND.goreBuzz(f, v); } };
+    yield* evTalk(A, p, [['Hört ihr das auch?', 0.35, 0.15]], () => { buzz(0.25 + A.t * 0.25, 150); for (const q of others.concat(p)) q.evLook = V3(-30, 0, z); });
+    evHush(true); const w2 = p.w * p.sc / 2, X0 = p.wp.x - w2 - R * 0.75, X1 = p.wp.x + w2 + R * 0.75; let x = Math.min(-13, X0 - 9), hit = false, k2 = 0, bl = 0;
+    setMood(p, 'shock');
+    while (x < 16) {
+      const inside = x > X0 && x < X1; x += A.dt * (inside ? Math.max(1.5, p.w * p.sc * 0.9) : hit ? 17 : 13); hold.position.x = x; g.rotation.z -= A.dt * 24;
+      for (const q of others) { const d = Math.abs(q.wp.x - x), zz = Math.abs(q.wp.z - z) < (q.h * q.sc / 2 + 0.3); q.evLook = hold.position; if (!q.ev) q.ev = {}; q.ev.by = zz && d < 2.2 ? Math.cos(d / 2.2 * Math.PI / 2) * 1.7 : 0; if (zz && d < 2.2) setMood(q, 'shock', 0.6); else setMood(q, 'scared', 0.4); } // the rest jump over it
+      if (inside) {
+        if (!hit) { hit = true; A.dk = 0.4; evCam(p, 0.42); GFX.hitStop = 0.08; GFX.flash = 0.8; SND.goreChop && SND.goreChop(1.2); SND.yelp && SND.yelp(p, 2); setMood(p, 'agony'); p.ev = { arms: 'flail', legs: 'kick' }; }
+        k2 += A.dt; bl = Math.min(1, bl + A.dt); g.userData.mat.color.set(0xd9dee4).lerp(WPN_BLOOD, bl * 0.85); GFX.shake = Math.max(GFX.shake, 0.7); p.contort = 1; p.contortHold = G.time + 0.05; p.ev.rz = Math.sin(A.t * 60) * 0.04; buzz(1.4, 85);
+        const c = V3(x - R * 0.3, TOP * p.sc, z); wpnJet(c, p.color, V3(-0.8, 1, rand(-0.3, 0.3)).normalize(), 5, 4.2, 0.7, 0.08); if (Math.random() < A.dt * 9) goreChunks(c, p.color, 1.1, 3, 0.9, V3(-0.6, 0.9, 0).normalize()); if (Math.random() < A.dt * 2.2) goreSplatScreen(1, 0.9);
+      } else { buzz(hit ? 0.9 : 1.1, 140); if (hit && Math.random() < 0.6) juiceDrop(V3(x, 0.4, z), p.color, V3(-1, 0.6, rand(-0.4, 0.4)), 0.08); }
+      if (hit && !inside && !A.cut) { A.cut = 1; evGash(p, row); goreDismember([p], p.color, 2, 1.2); goreGuts(evC(p), p.color, 1, V3(0, 0, 1)); evDead(p, 1.3); goreSplatScreen(3, 1.1); goreUiSplat(3); evSpeckle(p, 5, 1); GFX.pulseT = 5; A.dk = 0; evCam(p, 0.25); }
+      yield;
+    }
+    for (const q of others) { q.ev = null; q.evLook = null; } yield* evW(A, 1.2, () => ambOthers(p)); evHush(false);
+  },
+  // Level 5: you have to choose.
+  *choice(A) {
+    const al = evAlive(); let a = al[0], b = al[1], best = -1; for (const q of al) for (const r of al) { const d = Math.abs(q.wp.x - r.wp.x); if (q !== r && d > best) { best = d; a = q; b = r; } }
+    if (a.wp.x > b.wp.x) [a, b] = [b, a]; const two = [a, b]; for (const q of two) { A.back(q); q.ev = {}; }
+    const mid = V3().lerpVectors(a.wp, b.wp, 0.5); evCam(mid, 0); evHush(true); A.dk = 0.7; EV.at.copy(mid); SND.goreBoom && SND.goreBoom(0.3);
+    const rings = two.map(q => { const r = evAdd(A, new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 48), new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0, depthWrite: false }))); r.rotation.x = -Math.PI / 2; r.position.set(q.wp.x, 0.03, q.wp.z); r.scale.setScalar(Math.max(q.w, q.h) * q.sc * 0.72); return r; });
+    const ws = two.map(q => { const w = evAdd(A, mkWeight(Math.max(1.5, Math.min(q.w, q.h) * q.sc * 1.25))); w.position.set(q.wp.x, 14, q.wp.z); return w; }), hang = 2.6;
+    const sway = () => { ws.forEach((w, i) => { w.rotation.z = Math.sin(A.t * 2.1 + i) * 0.04; w.rotation.x = Math.cos(A.t * 1.7 + i) * 0.03; }); two.forEach((q, i) => { q.evLook = ws[i].position; setMood(q, 'terrorBeg'); q.contort = 0.25; q.contortHold = G.time + 0.05; }); for (const q of al) if (!two.includes(q)) { setMood(q, 'scared', 0.4); q.evLook = mid; } };
+    SND.stretchCreak && SND.stretchCreak(1.3); yield* evW(A, 1, k => { ws.forEach(w => { w.position.y = lerp(14, hang, easeOut(k)); }); sway(); });
+    yield* evTalk(A, a, [['Nimm DEN da!!', 0.15, 0.7]], sway); yield* evTalk(A, b, [['WAS?! Nein, DEN!!', 0.15, 0.9]], sway);
+    evText('WEN RETTEST DU?'); let left = BLUT.choiceTime || 4, save = null, beat = 0;
+    A.tap = (x, y) => { const d = two.map(q => { const [u, v] = evScr(evC(q)); return Math.hypot(u - x, v - y); }), i = d[0] < d[1] ? 0 : 1; if (d[i] < 190) save = two[i]; };
+    while (left > 0 && !save) { left -= A.dt; evBar(left / (BLUT.choiceTime || 4)); beat -= A.dt; if (beat <= 0) { beat = lerp(0.35, 0.9, left / 4); SND.heartbeat && SND.heartbeat(1.3); } rings.forEach(r => { r.material.opacity = 0.55 + 0.35 * Math.sin(A.t * 9); }); sway(); yield; }
+    A.tap = null; evText(''); evBar(null); rings.forEach(r => { r.visible = false; }); const die = two.filter(q => q !== save); evHush(true); yield* evW(A, 0.35, sway);
+    const y0 = ws[0].position.y; yield* evW(A, 0.17, k => { die.forEach(q => { ws[two.indexOf(q)].position.y = lerp(y0, 0.05, k * k); }); });
+    for (const q of die) {
+      const w = ws[two.indexOf(q)]; w.position.y = 0.05; w.rotation.set(0, rand(-0.1, 0.1), 0); q.ev = { sy: 0.16 };
+      for (let i = 0; i < 40; i++) { const an = rand(0, TAU); juiceDrop(evC(q).add(V3(Math.cos(an) * 0.6, 0, Math.sin(an) * 0.6)), q.color, V3(Math.cos(an) * rand(2, 6), rand(0.4, 2.4), Math.sin(an) * rand(2, 6)), rand(0.07, 0.13)); }
+      goreChunks(evC(q), q.color, 1.2, 12); goreEye(evC(q), q.color, 1); goreDismember([q], q.color, 3, 1.4); evDead(q, 1.8); evSpeckle(q, 7, 1);
+    }
+    GFX.shake = 2.4; GFX.flash = 0.9; GFX.hitStop = 0.1; SND.goreBoom && SND.goreBoom(0.8); SND.goreGush && SND.goreGush(1.5); SND.crunch && SND.crunch(1.4); goreSplatScreen(5, 1.2); goreUiSplat(4); GFX.pulseT = 5; A.dk = 0.35;
+    if (save) { save.ev = {}; save.evLook = die[0].wp; setMood(save, 'shock'); }
+    yield* evW(A, 1.2); SND.stretchCreak && SND.stretchCreak(1);
+    yield* evW(A, 0.9, k => { ws.forEach(w => { w.position.y += A.dt * 26 * k; }); });
+    for (const q of die) { goreGuts(evC(q), q.color, 1, V3(0, 0, 1)); evMess(q, 6, 0.6); }
+    if (save) { setMood(save, 'terrorBeg'); yield* evTalk(A, save, [['…', 0.5, 0.3], ['…danke?', 0.7, 0.2]]); save.ev = null; save.evLook = null; } else yield* evTalk(A, al.find(q => !two.includes(q)) || mid, [['Du hast einfach zugeguckt…', 0.7, 0.4]]);
+    evHush(false);
+  },
+  // Level 6: one of them has a knife.
+  *knife(A) {
+    const al = evAlive(); let k = al[0], v = al[1], best = 1e9; for (const q of al) for (const r of al) { const d = q.wp.distanceTo(r.wp); if (q !== r && d < best) { best = d; k = q; v = r; } } if (Math.random() < 0.5) [k, v] = [v, k];
+    A.back(k); A.back(v); const home = k.wp.clone(), dir = k.wp.clone().sub(v.wp).setY(0).normalize(), gap = (k.w + v.w) / 2 * k.sc * Math.abs(dir.x) + (k.h + v.h) / 2 * k.sc * Math.abs(dir.z), near = v.wp.clone().addScaledVector(dir, Math.min(best, gap * 0.94));
+    k.ev = { arms: 'rest' }; v.ev = {}; evCam(k, 0.3); setMood(k, 'glare'); evHush(true); A.dk = 0.45; k.evLook = v.wp;
+    const kn = evAdd(A, mkKnife()), ks = 1.75 * k.sc; kn.scale.setScalar(0.01); const at = (up, tilt) => { kn.position.copy(k.wp).addScaledVector(dir, -(gap * 0.42)).add(V3(0, up * 0.72 + 0.1, 0.42 * k.sc)); kn.rotation.set(0, Math.atan2(-dir.x, -dir.z) + Math.PI / 2, tilt); };
+    yield* evW(A, 0.9, u => { k.ev.rz = Math.sin(A.t * 20) * 0.01; at(1.5, 0); });
+    SND.goreClick && SND.goreClick(); yield* evW(A, 0.4, u => { kn.scale.setScalar(ks * easeOut(u)); at(1.7, Math.sin(u * 3) * 0.3); });
+    const st = k.wp.clone(); for (let i = 0; i < 4; i++) { SND.hop && SND.hop(k); evCam(v, 0.34 + i * 0.03); yield* evW(A, 0.34, u => { k.wp.lerpVectors(st, near, (i + smooth(u)) / 4); k.ev.by = Math.sin(u * Math.PI) * 0.16; at(1.7 + k.ev.by, 0.1); }); yield* evW(A, 0.16, () => at(1.7, 0.1)); } // on tiptoe
+    v.evLook = k.wp; setMood(v, 'hope'); yield* evTalk(A, v, [['Oh, hallo du! :)', 0.55, 0]], () => at(1.7, 0.1));
+    const n = 8; for (let i = 0; i < n; i++) {
+      const T = lerp(0.42, 0.19, i / n); yield* evW(A, T * 0.55, u => { at(lerp(1.2, 2.3, u), -0.35 * u); k.ev.rz = 0.1 * u; }); yield* evW(A, 0.05, u => at(lerp(2.3, 0.75, u), 0.1));
+      const c = kn.position.clone().setY(TOP * v.sc); wpnJet(c, v.color, V3(-dir.x * 0.4, 1, -dir.z * 0.4).normalize(), 9, 3.4, 0.9, 0.08); juiceBurst(c, v.color, 5, 1.4, 0.08); SND.goreChop && SND.goreChop(0.6); SND.wetSquelch && SND.wetSquelch(1.2); GFX.shake = 0.9; speckle(k, v.color, 0.35, true); kn.userData.mat.color.set(0xd9dee4).lerp(WPN_BLOOD, Math.min(1, (i + 1) / 3) * 0.85);
+      setMood(v, i < 4 ? 'agony' : 'rolled'); v.contort = 1 - i / n * 0.6; v.contortHold = G.time + 0.2; if (i < 3) SND.yelp && SND.yelp(v, i); else if (i === 5) SND.moan && SND.moan(v, 0.8); if (i % 3 === 0) goreSplatScreen(1, 0.85); if (i > 2) goreChunks(c, v.color, 0.9, 2, 0.7); ambOthers(v); setMood(k, 'glare'); k.tmpUntil = 0;
+      yield* evW(A, T * 0.35, () => at(0.75, 0.1));
+    }
+    goreGuts(evC(v), v.color, 1, V3(-dir.x, 0, 0.6)); goreHeart(evC(v), v.color, 0.9); evDead(v, 1.4); goreUiSplat(3); evSpeckle(v, 5, 0.8); GFX.pulseT = 4; setMood(k, 'glare'); k.tmpUntil = 0; k.ev.rz = 0;
+    yield* evW(A, 0.9, () => at(1.4, 0)); k.evLook = 'cam'; evCam(k, 0.5); yield* evW(A, 0.8, () => at(1.4, 0)); // and then it notices you watching
+    yield* evTalk(A, k, [['Psst.', 0.7, 0.05], ['Du hast nichts gesehen.', 0.7, 0.05]], () => { ambOthers(k); at(1.4, 0); setMood(k, 'glare'); k.tmpUntil = 0; });
+    yield* evW(A, 0.3, u => { kn.scale.setScalar(ks * (1 - u) + 0.01); at(1.4, 0); }); evCam(k, 0.12); A.dk = 0; const s2 = k.wp.clone(); for (let i = 0; i < 3; i++) { SND.hop && SND.hop(k); yield* evW(A, 0.26, u => { k.wp.lerpVectors(s2, home, (i + u) / 3); k.ev.by = Math.sin(u * Math.PI) * 0.35; }); }
+    k.ev = null; k.evLook = null; setMood(k, 'beam', 3); evHush(false); yield* evW(A, 0.5);
+  },
+  // Level 7: something on the other side of the glass.
+  *glass(A) {
+    evHush(true); A.dk = 0.95; EV.cur.dc = V3(0, 0, 3); const al = evAlive(); const all = () => { for (const q of al) { setMood(q, 'scared', 0.4); q.evLook = 'cam'; } };
+    yield* evW(A, 1.6, all); SND.heartbeat && SND.heartbeat(1.2); yield* evW(A, 0.9, all);
+    const cv = document.createElement('canvas'); cv.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:32'; document.body.appendChild(cv); A.dom.push(cv); const W = innerWidth, H = innerHeight, dp = Math.min(2, devicePixelRatio || 1); cv.width = W * dp; cv.height = H * dp; const c = cv.getContext('2d'); c.scale(dp, dp);
+    const hand = (x, y, s, r, m) => { // a wet print: palm, fingers, smears running down
+      c.save(); c.translate(x, y); c.rotate(r); c.scale(s * m, s); c.fillStyle = 'rgba(92,3,12,.88)'; c.beginPath(); for (let j = 0; j <= 14; j++) { const a = j / 14 * TAU, q = 30 * (0.92 + 0.12 * Math.sin(a * 3 + x)); c[j ? 'lineTo' : 'moveTo'](Math.cos(a) * q, Math.sin(a) * q * 1.08); } c.fill();
+      for (let i = 0; i < 4; i++) { c.save(); c.rotate(-0.42 + i * 0.27); c.beginPath(); c.ellipse(0, -52 - (i === 1 || i === 2 ? 9 : 0), 8, 24, 0, 0, TAU); c.fill(); c.restore(); } c.save(); c.rotate(-1.25); c.beginPath(); c.ellipse(0, -42, 9, 20, 0, 0, TAU); c.fill(); c.restore();
+      c.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 9; i++) { c.globalAlpha = 0.5; c.beginPath(); c.arc(rand(-22, 22), rand(-20, 22), rand(2, 6), 0, TAU); c.fill(); } c.restore();
+      c.fillStyle = 'rgba(84,2,10,.8)'; for (let i = 0; i < 3; i++) { const dx = x + rand(-20, 20) * s, l = rand(30, 110) * s, w = rand(2, 4) * s; c.fillRect(dx, y + 10 * s, w, l); c.beginPath(); c.arc(dx + w / 2, y + 10 * s + l, w, 0, TAU); c.fill(); }
+    };
+    const N = 7; for (let i = 0; i < N; i++) { const s = lerp(0.55, 1.35, i / N) * Math.min(1.3, W / 430), m = i % 2 ? 1 : -1; hand(W * (0.5 + (i % 2 ? 0.22 : -0.22) + rand(-0.06, 0.06)), H * lerp(0.92, 0.3, i / (N - 1)), s, rand(-0.25, 0.25), m); SND.goreBoom && SND.goreBoom(0.12 + i * 0.05); SND.wetSquelch && SND.wetSquelch(0.8 + i * 0.1); GFX.shake = 0.4 + i * 0.12; yield* evW(A, lerp(0.75, 0.3, i / N), all); }
+    yield* evW(A, 0.9, all); evText(GSTAT.kills > 0 ? `Du hast ${GSTAT.kills} von uns getötet.` : 'Wir sehen dich.', '#e9d6d6'); yield* evW(A, 2, all); evText(''); yield* evW(A, 0.8, all);
+    // the face
+    const f = document.createElement('canvas'), F = Math.max(W, H) * 1.05; f.width = f.height = 512; f.style.cssText = `position:fixed;left:50%;top:50%;width:${F}px;height:${F}px;pointer-events:none;z-index:33;-webkit-mask-image:radial-gradient(circle,#000 58%,transparent 71%);mask-image:radial-gradient(circle,#000 58%,transparent 71%);transform:translate(-50%,-50%) scale(.05)`; const d = f.getContext('2d'), q = al[0], col = new THREE.Color(PALETTE[q ? q.color : 0]).lerp(new THREE.Color(0x8d958f), 0.55); evScreamFace(d, '#' + col.getHexString()); document.body.appendChild(f); A.dom.push(f);
+    SND.goreShriek && SND.goreShriek(1); SND.goreBoom && SND.goreBoom(1.1); GFX.shake = 2.5; let cr = false;
+    yield* evW(A, 1.05, k => { const e = easeOut(clamp(k / 0.13)), j = 12; f.style.transform = `translate(calc(-50% + ${rand(-j, j)}px),calc(-50% + ${rand(-j, j)}px)) scale(${0.05 + 0.95 * e + k * 0.12}) rotate(${rand(-0.02, 0.02)}rad)`; if (e > 0.98 && !cr) { cr = true; SND.goreChop && SND.goreChop(1.4); c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineCap = 'round'; const cx = W * 0.5, cy = H * 0.46; for (let i = 0; i < 15; i++) { let a = i / 15 * TAU + rand(-0.15, 0.15), x = cx, y = cy; c.lineWidth = rand(0.8, 2.2); c.beginPath(); c.moveTo(x, y); for (let j = 0; j < 7; j++) { a += rand(-0.28, 0.28); const l = rand(25, 75); x += Math.cos(a) * l; y += Math.sin(a) * l; c.lineTo(x, y); } c.stroke(); } cv.style.zIndex = 34; } });
+    f.remove(); cv.style.zIndex = 32; OV.black.innerHTML = ''; OV.black.style.opacity = 1; yield* evW(A, 0.7); A.dk = 0; EV.dk = 0.6; for (const r of al) { r.evLook = null; setMood(r, 'shock', 1.2); }
+    yield* evW(A, 0.5, k => { OV.black.style.opacity = 1 - smooth(k); }); OV.black.style.opacity = 0; evHush(false); yield* evW(A, 2.2, k => { cv.style.opacity = 1 - smooth(clamp(k * 1.6 - 0.6)); });
+  },
+  // Level 8: caught on a hook. Tap as fast as you can.
+  *hook(A) {
+    const [p] = evPick(1), at = p.wp.clone(); A.back(p); p.ev = {}; const h = evAdd(A, mkHook()), hs = 1.5; h.scale.setScalar(hs); const off = V3(0.34 * hs, 0.25, 0), put = y => h.position.set(p.wp.x + off.x * 0.6, y, p.wp.z);
+    evCam(p, 0.24); p.evLook = h.position; setMood(p, 'watch'); SND.goreClick && SND.goreClick(); yield* evW(A, 1.1, k => { put(lerp(11, 1.5, easeOut(k))); h.rotation.y = Math.sin(A.t * 3) * 0.5; });
+    setMood(p, 'hope'); yield* evTalk(A, p, [['Uiii, das glänzt ja!', 0.45, 0.05]], () => { put(1.5 + Math.sin(A.t * 2) * 0.05); h.rotation.y = Math.sin(A.t * 3) * 0.5; });
+    evHush(true); yield* evW(A, 0.08, k => put(lerp(1.5, 0.35, k))); const c = () => evC(p).add(V3(0, 0.1, 0));
+    SND.goreChop && SND.goreChop(1.1); SND.yelp && SND.yelp(p, 2); GFX.flash = 0.8; GFX.shake = 1.4; GFX.hitStop = 0.08; wpnJet(c(), p.color, V3(0, 1, 0), 16, 3.6, 1.1, 0.085); goreSplatScreen(2, 1); setMood(p, 'agony'); p.ev = { arms: 'flail', legs: 'kick' }; A.dk = 0.5;
+    let v = 0.12, y = 0, t = 0, dr = 0, need = BLUT.hookTaps || 14, taps = 0, dur = BLUT.hookTime || 4.5; evText('TIPP SO SCHNELL DU KANNST!');
+    A.tap = () => { taps++; v += 1 / need; GFX.shake = Math.max(GFX.shake, 0.5); p.contort = 1; p.contortHold = G.time + 0.1; wpnJet(c(), p.color, V3(rand(-0.4, 0.4), 1, rand(-0.4, 0.4)).normalize(), 5, 2.4, 0.8, 0.07); if (taps % 2) SND.tteudeukWet && SND.tteudeukWet(0.9); if (taps % 4 === 0) { SND.yelp && SND.yelp(p, taps % 3); goreChunks(c(), p.color, 0.9, 2, 0.7); } };
+    while (t < dur && v < 1) { t += A.dt; v = Math.max(0, v - A.dt * 0.1); y = 0.5 + t / dur * 2.4; p.wp.y = y; p.wp.x = at.x + Math.sin(A.t * 5) * 0.12; p.ev.rz = Math.sin(A.t * 7) * 0.16; put(y + 0.4); setMood(p, 'agony'); evBar(v); ambOthers(p); dr += A.dt; while (dr > 0.05) { dr -= 0.05; juiceDrop(evC(p).add(V3(rand(-0.3, 0.3), -0.2, rand(-0.3, 0.3))), p.color, V3(0, -1, 0), rand(0.06, 0.1)); } yield; }
+    A.tap = null; evText(''); evBar(null);
+    if (v >= 1) { // torn free: alive, with a hole in it
+      SND.rip && SND.rip(); SND.fiberPop && SND.fiberPop(1); goreChunks(c(), p.color, 1.1, 8); juiceBurst(c(), p.color, 14, 1.7, 0.09); goreEye(c(), p.color, 0.9); const y1 = p.wp.y; yield* evW(A, 0.4, k => { p.wp.y = y1 * (1 - k * k); put(y1 + 0.4 + k * k * 9); });
+      p.wp.copy(at); p.ev = { arms: 'clutch', legs: 'limp' }; evMess(p, 12, 1.1); GFX.shake = 1; SND.goreGush && SND.goreGush(1); STUMPS.push({ q: p, local: V3(0, TOP, 0), out: V3(0, 1, 0), ci: p.color, t: 0, beat: 0 }); setMood(p, 'pain'); p.evLook = 'cam'; A.dk = 0; goreUiSplat(2); GSTAT.liters += 0.6;
+      yield* evW(A, 0.7); yield* evTalk(A, p, [['Aua… danke…', 0.6, 0.35]]); p.ev = null; setMood(p, 'hurt', 6);
+    } else { // too slow: up it goes, and it comes back in pieces
+      SND.yelp && SND.yelp(p, 1); SND.whoosh && SND.whoosh(1); const y1 = p.wp.y; yield* evW(A, 0.5, k => { p.wp.y = y1 + k * k * 7; p.wp.z = at.z - k * k * 16; put(p.wp.y + 0.4); }); p.m.root.visible = false; p.fade = 0; h.visible = false; p.wp.copy(at);
+      yield* evW(A, 0.8, () => ambOthers(p)); for (let i = 0; i < 4; i++) { SND.goreSaw && SND.goreSaw(1.2); SND.crunch && SND.crunch(0.8); yield* evW(A, 0.3, () => ambOthers(p)); }
+      let r = 0; const top = V3(at.x, 9, at.z); SND.goreGush && SND.goreGush(1.4); yield* evW(A, 1.3, () => { r += A.dt; while (r > 0.012) { r -= 0.012; juiceDrop(top.clone().add(V3(rand(-1.6, 1.6), rand(-1, 1), rand(-1.6, 1.6))), p.color, V3(rand(-0.4, 0.4), -3, rand(-0.4, 0.4)), rand(0.06, 0.12)); } if (Math.random() < A.dt * 14) goreChunks(top.clone().add(V3(rand(-1.4, 1.4), 0, rand(-1.4, 1.4))), p.color, 1.2, 2, 1, V3(0, -0.6, 0)); ambOthers(p); });
+      p.m.root.visible = true; p.fade = 1; goreDismember([p], p.color, 99, 0.4); goreFaceOff([p], p.color); evDead(p, 2.2); yield* evW(A, 0.3, k => { p.wp.y = 8 * (1 - k * k); p.m.root.rotation.set(k * 5, 0, k * 6); }); p.wp.copy(at);
+      evMess(p, 20, 1.8); goreGuts(evC(p), p.color, 1.1, V3(0, 0, 1)); goreChunks(evC(p), p.color, 1.2, 10); GFX.shake = 2; GFX.flash = 0.7; SND.goreBoom && SND.goreBoom(0.6); SND.crunch && SND.crunch(1.3); goreSplatScreen(4, 1.2); goreUiSplat(4); evSpeckle(p, 6, 1); A.dk = 0; yield* evW(A, 1.5);
+    }
+    evHush(false);
+  },
+  // Level 9: nothing happens. They only look at you.
+  *stare(A) {
+    const al = G.pieces.filter(q => q.hasFace && q.m && (q.state === 'rack' || q.state === 'board') && !DYING.some(d => d.q === q)), one = evAlive()[0], c = al.reduce((s, q) => s.add(q.wp), V3()).multiplyScalar(1 / al.length); let tilt = 0;
+    const hold = () => { for (const q of al) { q.ev = { still: 1, arms: 'droop', legs: 'limp', rz: tilt }; q.evLook = 'cam'; q.tmpUntil = 0; q.blinkIn = 2; setMood(q, 'stare'); } };
+    evHush(true); SND.goreClick && SND.goreClick(); evCam(c, 0.16); A.dk = 0.8; yield* evW(A, 3, hold); // the music stops, and so do they
+    SND.stretchCreak && SND.stretchCreak(1.1); yield* evW(A, 0.7, k => { tilt = 0.24 * smooth(k); hold(); }); yield* evW(A, 1, hold); evCam(one, 0.42);
+    yield* evTalk(A, one, [['Er ist es.', 0.9, 0], [GSTAT.kills > 0 ? `Er hat schon ${GSTAT.kills} von uns.` : 'Er tut uns weh.', 0.9, 0]], hold); yield* evW(A, 0.6, hold); yield* evTalk(A, one, [['Bald.', 1.3, 0]], hold);
+    evCam(c, 0); A.dk = 0; EV.dk = 0; for (const q of al) { q.ev = null; q.evLook = null; setMood(q, 'beam', 2.5); q.cheerUntil = 0; } SND.chime && SND.chime(); evHush(false); yield* evW(A, 0.8); // as if nothing had been
+  },
+};
+function evScreamFace(c, col) {
+  c.fillStyle = col; c.fillRect(0, 0, 512, 512); const g = c.createRadialGradient(256, 250, 60, 256, 256, 350); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(8,0,0,.92)'); c.fillStyle = g; c.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 40; i++) { c.strokeStyle = `rgba(60,10,16,${rand(0.1, 0.35)})`; c.lineWidth = rand(1, 3); c.beginPath(); let x = rand(0, 512), y = rand(0, 512); c.moveTo(x, y); for (let j = 0; j < 5; j++) { x += rand(-28, 28); y += rand(-28, 28); c.lineTo(x, y); } c.stroke(); }
+  const hole = (x, y, rx, ry) => { const q = c.createRadialGradient(x, y, 4, x, y, Math.max(rx, ry) * 1.35); q.addColorStop(0, '#000'); q.addColorStop(0.66, '#050000'); q.addColorStop(0.8, 'rgba(70,4,10,.85)'); q.addColorStop(1, 'rgba(70,4,10,0)'); c.save(); c.translate(x, y); c.scale(1, ry / rx); c.translate(-x, -y); c.fillStyle = q; c.beginPath(); c.arc(x, y, rx * 1.35, 0, TAU); c.fill(); c.restore(); };
+  for (const s of [-1, 1]) { const x = 256 + s * 82, y = 178 + s * 5; hole(x, y, 50, 60); c.fillStyle = '#fff'; c.beginPath(); c.arc(x + s * 4, y + 6, 5, 0, TAU); c.fill(); c.fillStyle = 'rgba(70,2,8,.92)'; for (let i = 0; i < 4; i++) { const dx = x + rand(-32, 32), w = rand(4, 12), l = rand(90, 270); c.beginPath(); c.moveTo(dx - w, y + 34); c.lineTo(dx + w, y + 34); c.lineTo(dx + w * 0.3, y + l); c.arc(dx, y + l, w * 0.6, 0, Math.PI); c.closePath(); c.fill(); } }
+  c.fillStyle = '#080000'; c.beginPath(); c.moveTo(150, 330); c.quadraticCurveTo(256, 268, 362, 330); c.quadraticCurveTo(392, 470, 256, 500); c.quadraticCurveTo(120, 470, 150, 330); c.fill(); c.strokeStyle = 'rgba(110,8,16,.9)'; c.lineWidth = 9; c.stroke();
+  c.fillStyle = '#d9cfb2'; for (let i = 0; i < 9; i++) { const x = 172 + i * 21, h = 26 + rand(0, 24), y = 322 - Math.sin((i + 0.5) / 9 * Math.PI) * 24; c.beginPath(); c.moveTo(x - 9, y); c.lineTo(x + 9, y); c.lineTo(x + rand(-4, 4), y + h); c.fill(); if (i > 0 && i < 8) { const y2 = 452 + Math.sin((i + 0.5) / 9 * Math.PI) * 34; c.beginPath(); c.moveTo(x - 8, y2); c.lineTo(x + 8, y2); c.lineTo(x + rand(-4, 4), y2 - h * 0.9); c.fill(); } }
+}
+
+function evStart(name) {
+  if (!ovInit()) return false; ambDom(); if (evAlive().length < EV_NEED[name]) return false;
+  const A = EV.cur = { name, t: 0, dt: 0, k: 0, dk: 0, at: null, objs: [], dom: [], saved: [], tap: null };
+  A.back = p => A.saved.push([p, p.wp.clone(), p.sc, p.heading]); OV.block.style.display = 'block';
+  if (!OV.evTap) { OV.evTap = 1; OV.block.addEventListener('pointerdown', e => { if (EV.cur && EV.cur.tap) EV.cur.tap(e.clientX, e.clientY); }); }
+  A.gen = EVS[name](A); return true;
+}
+function evEnd() { // whatever happened, the level is left in order
+  const A = EV.cur; if (!A) return; EV.cur = null;
+  for (const [p, wp, sc, hd] of A.saved) { p.wp.copy(wp); p.sc = sc; p.heading = hd; p.fade = 1; if (p.m && p.m.root) p.m.root.visible = true; }
+  for (const o of A.objs) { scene.remove(o); o.traverse(q => { if (q.isMesh && q.geometry !== GORE_BALL) q.geometry.dispose(); }); } for (const d of A.dom) d.remove();
+  for (const q of G.pieces) { q.evLook = null; if (q.ev && !q.ev.still) q.ev = null; if (q.hasFace && !DYING.some(d => d.q === q) && q.state === 'rack') { q.mood = baseRackMood(q); q.contort = 0; } }
+  G.peekLid = false; BIN.root.rotation.z = 0; OV.block.style.display = 'none'; evText(''); evBar(null); if (OV.bub) OV.bub.style.display = 'none'; OV.black.style.opacity = 0;
+}
+function evFor(L) { const m = /^#szene(\d)$/.exec(location.hash); if (m) return EV_ORDER[+m[1] - 1]; if (L >= 2 && L <= 9) return EV_ORDER[L - 2]; if (L > 10 && L % 2 === 0) return EV_ORDER[(L * 5 + 3) % 7]; return null; }
+function evTick(dt) {
+  const A = EV.cur; if (OV.mode === 'ambush' || OV.mode === 'notice' || OV.ret) return;
+  if (A) { A.dt = dt; A.t += dt; let done = true; try { done = A.gen.next().done; } catch (e) { console.warn('scene', A.name, e); evHush(false); } if (done) evEnd(); }
+  const C = EV.cur, q = 1 - Math.exp(-dt * 2.6); EV.k += ((C ? C.k : 0) - EV.k) * q; if (C && C.at) EV.at.lerp(C.at, q); EV.dk += ((C ? C.dk : 0) - EV.dk) * q;
+  if (OV.dark) { if (EV.dk > 0.006) { const [x, y] = evScr(C && C.dc || EV.at); ambDark(EV.dk, x, y); EV.lit = 1; } else if (EV.lit) { EV.lit = 0; ambDark(0, 0, 0); } }
+  if (C || !BLUT.scenes || G.rescue) return;
+  if (G.mode === 'intro' || G.mode === 'restart' || EV.level !== G.level) { if (EV.level !== G.level) EV.level = G.level; EV.t = 0; if (evFor(G.level) && G.mode === 'intro') ambWarm(); }
+  const name = evFor(G.level); if (!name || G.mode !== 'play' || EV.seen.has(G.level) || G.cut || G.hold || G.dropping) return;
+  EV.t += dt; const n = evAlive().length, hurry = n <= EV_NEED[name] + 1 && n >= EV_NEED[name] && EV.t > 1.5; // before there is nobody left on the floor
+  if (EV.t > (location.hash.startsWith('#szene') ? 2.5 : EV_WAIT[name]) || hurry) { EV.seen.add(G.level); evStart(name); }
+}
 function goreTick(rdt, dt) {
   try {
     GFX.shake *= Math.exp(-rdt * 6); if (GFX.shake < 0.003) GFX.shake = 0;
-    wpnBarTick(); wpnGuard(); ambushTick(rdt); goreTrail(); goreFlies(dt); goreBinOoze(dt); goreOrgansUpdate(dt); goreUltraTick(rdt, dt); goreUltra2Tick(rdt, dt); GFX.rdt = rdt; goreDrawScreen(rdt);
+    wpnBarTick(); wpnGuard(); ambushTick(rdt); evTick(rdt); goreTrail(); goreFlies(dt); goreBinOoze(dt); goreOrgansUpdate(dt); goreUltraTick(rdt, dt); goreUltra2Tick(rdt, dt); GFX.rdt = rdt; goreDrawScreen(rdt);
   } catch (e) { if (!GFX.err) { GFX.err = 1; console.warn('gore', e); } }
 }
 boot(await openClearRecord());
